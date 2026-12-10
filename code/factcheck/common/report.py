@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 
 import numpy as np
+from PIL.Image import open as pillow_open
 from markdown_pdf import MarkdownPdf, Section
 
 from factcheck.common import Action, Claim, Label, Evidence
@@ -77,23 +78,21 @@ class Report:
         directory.mkdir(exist_ok=True, parents=True)
 
         report_str = str(self)
+        media_dir = directory / "media"
+        media_dir.mkdir(exist_ok=True)
 
-        # Replace all media references with actual file paths for human-readability
-        media = media_registry.get_media_from_text(report_str)
-        for medium in media:
-            markdown_ref = f"![{medium.data_type} {medium.id}](media/{medium.path_to_file.name})"
-            report_str = report_str.replace(medium.reference, markdown_ref)
+        # Copy all referenced media next to the report and point the report at the
+        # copy. Formats the PDF renderer cannot embed (e.g. webp) become JPEG.
+        prepared: dict[str, str] = {}
+        for medium in media_registry.get_media_from_text(report_str):
+            prepared[medium.reference] = self._prepare_medium(medium, media_dir)
+
+        for reference, filename in prepared.items():
+            report_str = report_str.replace(reference, f"![image](media/{filename})")
 
         # Save the Markdown file
         with open(directory / "report.md", "w") as f:
             f.write(report_str)
-
-        # Save all associated media files in a separate subdirectory
-        media_dir = directory / "media"
-        media_dir.mkdir(exist_ok=True)
-        for medium in media:
-            medium_copy_path = media_dir / medium.path_to_file.name
-            shutil.copy(medium.path_to_file, medium_copy_path)
 
         # Save a rendered PDF
         pdf = MarkdownPdf(toc_level=0)
@@ -101,6 +100,24 @@ class Report:
 
         pdf.meta["title"] = "Fact-Check Report"
         pdf.save(directory / "report.pdf")
+
+    @staticmethod
+    def _prepare_medium(medium, media_dir: Path) -> str:
+        """Copies a medium into the report folder, converting formats the PDF renderer
+        cannot embed. Returns the file name the report should reference."""
+        source = medium.path_to_file
+        if source.suffix.lower() not in {".jpg", ".jpeg", ".png", ".gif", ".bmp"}:
+            try:
+                converted = media_dir / f"{source.stem}.jpg"
+                pillow_open(source).convert("RGB").save(converted, "JPEG", quality=92)
+                return converted.name
+            except Exception as e:
+                print(f"Warning: could not convert '{source}' to JPEG: {e}")
+        try:
+            shutil.copy(source, media_dir / source.name)
+        except Exception as e:
+            print(f"Warning: could not copy media '{source}': {e}")
+        return source.name
 
     def __str__(self):
         doc_str = f'## Claim\n{self.claim}'

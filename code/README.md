@@ -62,26 +62,30 @@ $env:NLTK_DATA="$PWD\nltk_data"
 out/fact-check/<运行标识>/
 ├── report.md        核验报告（Markdown，含完整推理与证据链）
 ├── report.pdf       同一份报告的 PDF
+├── stats.json       本次运行的统计（耗时、调用次数、token、费用）
 └── media/           报告中引用的图片
 ```
 
-`<运行标识>` 是启动时的时间戳，形如 `2026-12-09_09-30-15`，程序结束时会打印实际路径。
+`<运行标识>` 由**启动时**的秒级时间戳生成，形如 `2026-12-09_09-30-15`；若同一秒内已存在同名目录，会自动追加序号（`…_2`、`…_3`）。程序结束时会打印实际路径。
 
 报告结构：主张 → 动作记录 → 证据 → 推理 → 结论 → 核验理由。
 
-> 说明：每次运行写入独立目录，**不会覆盖之前的报告**，历史结果可直接对比。需要清理时手动删除对应目录即可。
+> 说明：每次运行写入独立目录，不会覆盖之前的报告；同一目录重复保存仍会覆盖，需要保留时请换目录。历史结果可直接对比，清理时手动删除对应目录即可。
 
 ## 五、修改核验的内容
 
 入口脚本 `scripts/run.py`：
 
 ```python
+output_dir = make_run_dir()          # 每次运行一个独立目录
+
 fact_checker = FactChecker(llm="qwen3_vl_plus")
 claim = ["The image",
          Image("in/example/sahara.webp"),
          "shows the Sahara in 2023 covered with snow!"]
-report, _ = fact_checker.verify_claim(claim)
-report.save_to("out/fact-check")
+report, meta = fact_checker.verify_claim(claim)
+
+report.save_to(output_dir)
 ```
 
 - 换图片：把文件放进 `in/example/`，改 `Image("...")` 的路径。

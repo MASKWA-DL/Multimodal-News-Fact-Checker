@@ -59,8 +59,12 @@ class Image(Medium):
             self.image = pillow_image
         else:
             # Pillow opens images lazily, so actual image read only happens when accessing the image
-            pillow_image = pillow_open(self.path_to_file)
-            pillow_image = self._ensure_rgb_mode(pillow_image)
+            try:
+                pillow_image = pillow_open(self.path_to_file)
+                pillow_image = self._ensure_rgb_mode(pillow_image)
+            except Exception as e:
+                raise ValueError(
+                    f"Input error: cannot read image '{self.path_to_file}': {e}") from e
             self.image = pillow_image
 
     def _ensure_rgb_mode(self, pillow_image: PillowImage) -> PillowImage:

@@ -161,16 +161,28 @@ class Searcher(Tool):
                 return search_result
 
     def _remove_known_web_sources(self, web_sources: list[WebSource]) -> list[WebSource]:
-        """Removes already known websites from the list web_sources."""
-        return [r for r in web_sources if r not in self.known_web_sources]
+        """Removes already known websites from the list web_sources. A known URL is
+        re-admitted when the earlier entry produced no usable content and the new
+        candidate carries more text (e.g. a full page instead of a snippet)."""
+        fresh = []
+        for source in web_sources:
+            known = self._known_by_url.get(source.url)
+            if known is None:
+                fresh.append(source)
+            elif not known.is_relevant() and len(source.text or "") > len(known.text or ""):
+                fresh.append(source)
+        return fresh
 
     def _register_web_sources(self, web_sources: list[WebSource]):
         """Adds the provided list of results to the set of known results."""
         self.known_web_sources |= set(web_sources)
+        for source in web_sources:
+            self._known_by_url[source.url] = source
 
     def reset(self):
         """Removes all known web sources and resets the statistics."""
         self.known_web_sources = set()
+        self._known_by_url = {}
         self.stats = {s.name: 0 for s in self.search_apis.values()}
 
     def _postprocess_results(self, results: list[WebSource]) -> list[WebSource]:

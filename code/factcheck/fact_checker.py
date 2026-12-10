@@ -1,4 +1,5 @@
 import multiprocessing
+import re
 import sys
 import time
 from typing import Sequence, Any
@@ -17,6 +18,7 @@ from factcheck.procedure import get_procedure
 from factcheck.tools import *
 from factcheck.tools.tool import get_available_actions
 from factcheck.utils.console import gray, light_blue, bold, sec2mmss
+from factcheck.utils.parsing import MEDIA_REF_REGEX
 from factcheck.utils.utils import cleanup_memory
 
 
@@ -111,6 +113,21 @@ class FactChecker:
 
         return tools
 
+    @staticmethod
+    def _validate_claim(claim: Claim) -> None:
+        """Rejects empty text and unreadable images before any verification starts,
+        so invalid input produces a clear error instead of a bogus verdict."""
+        text_only = re.sub(MEDIA_REF_REGEX, "", claim.text).strip()
+        if not text_only:
+            raise ValueError("Input error: the claim text is empty.")
+        for image in claim.images:
+            try:
+                image.ensure_loaded()
+                image.image.load()
+            except Exception as e:
+                raise ValueError(
+                    f"Input error: cannot read image '{image.path_to_file}': {e}") from e
+
     def check_content(self, content: Content | str) -> tuple[Label, list[Report], list[dict[str, Any]]]:
         """
         Fact-checks the given content ent-to-end by first extracting all check-worthy claims and then
@@ -130,7 +147,8 @@ class FactChecker:
             doc, meta = self.verify_claim(claim)
             docs.append(doc)
             metas.append(meta)
-            doc.save_to(logger.target_dir)
+            if logger.target_dir is not None:
+                doc.save_to(logger.target_dir)
 
         aggregated_veracity = aggregate_predictions([doc.verdict for doc in docs])
         logger.log(bold(f"So, the overall veracity is: {aggregated_veracity.value}"))
@@ -144,6 +162,7 @@ class FactChecker:
         document is constructed incrementally."""
         if isinstance(claim, list):
             claim = Claim(claim)
+        self._validate_claim(claim)
 
         logger.info(f"Verifying {bold(str(claim))}")
 
