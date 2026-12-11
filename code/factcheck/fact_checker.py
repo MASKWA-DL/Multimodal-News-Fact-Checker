@@ -1,13 +1,16 @@
+import json
 import multiprocessing
 import re
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Sequence, Any
 
 import numpy as np
 
 from factcheck.common import logger, Claim, Content, Report, Label, Medium, Action
+from factcheck.common.errors import InputError
 from factcheck.common.label import DEFAULT_LABEL_DEFINITIONS
 from factcheck.common.modeling import make_model
 from factcheck.modules.actor import Actor
@@ -120,13 +123,13 @@ class FactChecker:
         so invalid input produces a clear error instead of a bogus verdict."""
         text_only = re.sub(MEDIA_REF_REGEX, "", claim.text).strip()
         if not text_only:
-            raise ValueError("Input error: the claim text is empty.")
+            raise InputError("Input error: the claim text is empty.")
         for image in claim.images:
             try:
                 image.ensure_loaded()
                 image.image.load()
             except Exception as e:
-                raise ValueError(
+                raise InputError(
                     f"Input error: cannot read image '{image.path_to_file}': {e}") from e
 
     def check_content(self, content: Content | str) -> tuple[Label, list[Report], list[dict[str, Any]]]:
@@ -136,22 +139,88 @@ class FactChecker:
         fact-checking documents, one doc per claim.
         """
         start = time.time()
+        run_dir = Path(logger.target_dir) if logger.target_dir is not None else None
+        run_meta = {
+            "run_id": run_dir.name if run_dir is not None else None,
+            "entry_point": "check_content",
+            "status": "running",
+            "started_at": datetime.now().isoformat(timespec="seconds"),
+            "finished_at": None,
+            "error": None,
+            "claim_count": None,
+            "completed_claims": 0,
+            "failed_claim_index": None,
+            "sample_ids": [],
+            "verdicts": [],
+            "claims": [],
+        }
 
-        content = Content(content) if isinstance(content, str) else content
+        def save_run_meta():
+            if run_dir is None:
+                return
+            with open(run_dir / "run_meta.json", "w", encoding="utf-8") as f:
+                json.dump(run_meta, f, ensure_ascii=False, indent=2, default=str)
 
-        claims = self.claim_extractor.extract_claims(content)
+        # Registered before anything can fail, so even a crash leaves a record.
+        save_run_meta()
 
-        # Verify each single extracted claim
-        docs = []
-        metas = []
-        for index, claim in enumerate(claims, start=1):  # TODO: parallelize
-            doc, meta = self.verify_claim(claim)
-            docs.append(doc)
-            metas.append(meta)
-            if logger.target_dir is not None:
-                # One sub-directory per claim, otherwise every report would be
-                # written next to the others and only the last one would survive.
-                doc.save_to(Path(logger.target_dir) / f"claim_{index:02d}")
+        docs, metas = [], []
+        index = 0
+        try:
+            content = Content(content) if isinstance(content, str) else content
+            claims = self.claim_extractor.extract_claims(content)
+            run_meta["claim_count"] = len(claims)
+            run_meta["claims"] = [str(claim) for claim in claims]
+            save_run_meta()
+
+            # Verify each single extracted claim
+            for index, claim in enumerate(claims, start=1):  # TODO: parallelize
+                doc, meta = self.verify_claim(claim)
+                docs.append(doc)
+                metas.append(meta)
+                run_meta["completed_claims"] = index
+                run_meta["sample_ids"].append(doc.sample_id)
+                run_meta["verdicts"].append(doc.verdict.name if doc.verdict else None)
+                save_run_meta()
+
+                if run_dir is not None:
+                    # One sub-directory per claim, otherwise every report would be
+                    # written next to the others and only the last one would survive.
+                    claim_dir = run_dir / f"claim_{index:02d}"
+                    doc.save_to(claim_dir)
+                    # Same structured export as the single-claim entry, so both
+                    # entry points deliver comparable results.
+                    doc.save_result(claim_dir, extra={
+                        "run_id": run_dir.name,
+                        "claim_index": index,
+                        "claim_count": len(claims),
+                        "report": str(claim_dir / "report.md"),
+                    })
+
+            run_meta["status"] = "completed"
+        except InputError as e:
+            run_meta["status"] = "invalid_input"
+            run_meta["error"] = str(e)
+            run_meta["failed_claim_index"] = index if index else None
+            raise
+        except KeyboardInterrupt:
+            run_meta["status"] = "interrupted"
+            run_meta["error"] = "interrupted before all claims were checked (KeyboardInterrupt)"
+            run_meta["failed_claim_index"] = index if index else None
+            raise
+        except SystemExit as e:
+            run_meta["status"] = "exited"
+            run_meta["error"] = f"exited early with code {getattr(e, 'code', None)}"
+            run_meta["failed_claim_index"] = index if index else None
+            raise
+        except Exception as e:
+            run_meta["status"] = "failed"
+            run_meta["error"] = f"{type(e).__name__}: {e}"
+            run_meta["failed_claim_index"] = index if index else None
+            raise
+        finally:
+            run_meta["finished_at"] = datetime.now().isoformat(timespec="seconds")
+            save_run_meta()
 
         aggregated_veracity = aggregate_predictions([doc.verdict for doc in docs])
         logger.log(bold(f"So, the overall veracity is: {aggregated_veracity.value}"))

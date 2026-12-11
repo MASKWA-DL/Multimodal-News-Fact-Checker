@@ -12,6 +12,7 @@ import numpy as np
 from PIL.Image import Image as PillowImage, open as pillow_open
 
 from config.globals import temp_dir
+from factcheck.common.errors import InputError
 from factcheck.utils.parsing import MEDIA_REF_REGEX, MEDIA_SPECIFIER_REGEX
 
 
@@ -63,7 +64,7 @@ class Image(Medium):
                 pillow_image = pillow_open(self.path_to_file)
                 pillow_image = self._ensure_rgb_mode(pillow_image)
             except Exception as e:
-                raise ValueError(
+                raise InputError(
                     f"Input error: cannot read image '{self.path_to_file}': {e}") from e
             self.image = pillow_image
 
@@ -237,10 +238,13 @@ class MediaRegistry:
         return medium_id
 
     def validate(self, text: str) -> bool:
-        """Verifies that each medium reference can be resolved to a registered medium."""
-        medium_refs = get_medium_refs(text)
-        for ref in medium_refs:
-            if self.get(ref) is None:
+        """Verifies that each medium reference points to a registered medium whose file
+        still exists. The medium itself is not loaded, so a stale or unreadable file
+        cannot break the loading of texts (e.g. search results replayed from cache)."""
+        for ref in get_medium_refs(text):
+            medium_type, medium_id = _parse_ref(ref)
+            path = self._get_path_by_id(medium_type, medium_id)
+            if path is None or not path.exists():
                 return False
         return True
 
@@ -258,13 +262,17 @@ class MediaRegistry:
         """Loads the specified medium from the disk."""
         path_to_medium = self._get_path_by_id(medium_type, medium_id)
         if path_to_medium is not None and path_to_medium.exists():
-            match medium_type:
-                case Image.data_type:
-                    return Image(path_to_medium)
-                case Video.data_type:
-                    return Video(path_to_medium)
-                case Audio.data_type:
-                    return Audio(path_to_medium)
+            try:
+                match medium_type:
+                    case Image.data_type:
+                        return Image(path_to_medium)
+                    case Video.data_type:
+                        return Video(path_to_medium)
+                    case Audio.data_type:
+                        return Audio(path_to_medium)
+            except Exception as e:
+                # A stale registry entry or an unreadable file must not abort the run.
+                print(f"Warning: could not load medium '{path_to_medium}': {e}")
         return None
 
     def _get_id_by_path(self, medium_type: str, path_to_medium: Path) -> Optional[int]:

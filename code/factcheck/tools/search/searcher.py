@@ -14,6 +14,7 @@ from factcheck.tools.search.google_vision_api import GoogleVisionAPI
 from factcheck.tools.search.knowledge_base import KnowledgeBase
 from factcheck.tools.search.query_serper import SerperAPI
 from factcheck.tools.search.search_api import SearchAPI
+from factcheck.tools.search.serper_lens import SerperLensAPI
 from factcheck.tools.search.wiki_dump import WikiDumpAPI
 from factcheck.tools.tool import Tool
 from factcheck.utils.console import gray, orange
@@ -25,7 +26,8 @@ SEARCH_APIS = {
     "duckduckgo": DuckDuckGo,
     "wiki_dump": WikiDumpAPI,
     "averitec_kb": KnowledgeBase,
-    "google_vision": GoogleVisionAPI
+    "google_vision": GoogleVisionAPI,
+    "serper_lens": SerperLensAPI,
 }
 
 
@@ -52,7 +54,8 @@ class Searcher(Tool):
 
         if search_engine_config is None:
             if api_keys["serper_api_key"]:
-                search_engine_config = {"google": {}}
+                # Serper serves both plain web/image search and reverse image search.
+                search_engine_config = {"google": {}, "serper_lens": {}}
             else:
                 logger.log("No Serper API key provided. Falling back to DuckDuckGo.")
                 search_engine_config = {"duckduckgo": {}}
@@ -79,7 +82,7 @@ class Searcher(Tool):
             actions += [WebSearch, ImageSearch]
         if "duckduckgo" in available_apis or "averitec_kb" in available_apis:
             actions.append(WebSearch)
-        if "google_vision" in available_apis:
+        if "google_vision" in available_apis or "serper_lens" in available_apis:
             actions.append(ReverseSearch)
         self.actions = actions
 
@@ -127,12 +130,11 @@ class Searcher(Tool):
         """Searches for evidence using the search APIs according to their precedence."""
 
         for search_engine in list(self.search_apis.values()):
-            if isinstance(query, ImageQuery) and query.search_type == 'reverse' and isinstance(search_engine,
-                                                                                               GoogleVisionAPI):
+            is_reverse_engine = isinstance(search_engine, (GoogleVisionAPI, SerperLensAPI))
+            if isinstance(query, ImageQuery) and query.search_type == 'reverse' and is_reverse_engine:
                 search_result = search_engine.search(query)
             elif isinstance(query, TextQuery) and (
-                    query.search_type == 'search' or query.search_type == 'images') and not isinstance(search_engine,
-                                                                                                       GoogleVisionAPI):
+                    query.search_type == 'search' or query.search_type == 'images') and not is_reverse_engine:
                 search_result = search_engine.search(query)
             else:
                 continue

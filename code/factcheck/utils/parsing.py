@@ -20,6 +20,15 @@ def strip_string(s: str) -> str:
     return s.strip(' \n')
 
 
+def strip_media_refs(s: str) -> str:
+    """Removes media references such as ``<image:3>`` from the given text.
+
+    Used when replaying texts that were saved in an earlier run: their media IDs
+    belong to that run's registry and may point at unrelated or missing files.
+    """
+    return re.sub(MEDIA_REF_REGEX, "", s).strip()
+
+
 def extract_first_square_brackets(
         input_string: str,
 ) -> str:

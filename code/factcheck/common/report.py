@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Collection
 from pathlib import Path
+import json
 import shutil
 
 import numpy as np
@@ -9,6 +10,7 @@ from markdown_pdf import MarkdownPdf, Section
 
 from factcheck.common import Action, Claim, Label, Evidence
 from factcheck.common.medium import media_registry
+from factcheck.utils.sample_id import compute_sample_id
 
 
 @dataclass
@@ -68,8 +70,48 @@ class Report:
     def __init__(self, claim: Claim):
         self.claim = claim
         self.record = []
+        # Stable across runs, unlike the run id which is derived from the start time.
+        self.sample_id = compute_sample_id(claim.text, [image.path_to_file for image in claim.images])
         # if claim.original_context.interpretation:
         #     self.add_reasoning("## Interpretation\n" + claim.original_context.interpretation)
+
+    def to_result(self, extra: dict = None) -> dict:
+        """Returns a machine-readable summary: sample, verdict, evidence and reasoning."""
+        evidence = []
+        for block in self.record:
+            if not isinstance(block, EvidenceBlock):
+                continue
+            for item in block.evidences:
+                for source in getattr(item.raw, "sources", None) or []:
+                    evidence.append({
+                        "url": source.url,
+                        "title": source.title,
+                        "date": source.date.isoformat() if source.date else None,
+                        "summary": source.summary.text if source.summary else None,
+                        "action": item.action.name,
+                    })
+
+        result = {
+            "sample_id": self.sample_id,
+            "claim": self.claim.text,
+            "verdict": self.verdict.name if self.verdict else None,
+            "justification": self.justification,
+            "actions": [str(action) for action in self.get_all_actions()],
+            "evidence": evidence,
+            "reasoning": self.get_all_reasoning(),
+        }
+        if extra:
+            result.update(extra)
+        return result
+
+    def save_result(self, directory: str | Path, extra: dict = None) -> Path:
+        """Writes the machine-readable result next to the report and returns its path."""
+        directory = Path(directory)
+        directory.mkdir(exist_ok=True, parents=True)
+        path = directory / "result.json"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.to_result(extra), f, ensure_ascii=False, indent=2, default=str)
+        return path
 
     def save_to(self, directory: str | Path):
         """Saves the Report to the specified directory. Exports the raw
@@ -120,7 +162,7 @@ class Report:
         return source.name
 
     def __str__(self):
-        doc_str = f'## Claim\n{self.claim}'
+        doc_str = f'> Sample ID: `{self.sample_id}`\n\n## Claim\n{self.claim}'
         if self.record:
             doc_str += "\n\n" + "\n\n".join([str(block) for block in self.record])
         if self.verdict:

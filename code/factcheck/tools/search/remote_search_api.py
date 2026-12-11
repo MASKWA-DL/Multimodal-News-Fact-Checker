@@ -15,7 +15,7 @@ from factcheck.common.misc import Query
 from factcheck.common import logger, MultimediaSnippet, Image
 from factcheck.tools.search.search_api import SearchAPI
 from factcheck.tools.search.common import SearchResult
-from factcheck.utils.parsing import md, get_markdown_hyperlinks, is_image_url, get_domain
+from factcheck.utils.parsing import md, get_markdown_hyperlinks, is_image_url, get_domain, strip_media_refs
 
 MAX_MEDIA_PER_PAGE = 32  # Any media URLs in a webpage exceeding this limit will be ignored.
 
@@ -141,11 +141,18 @@ class RemoteSearchAPI(SearchAPI):
                 #    print(debug_list)
                 for websource in cache_results.sources:
                     websource.summary = None # to ensure no summaries are taken from the cache
+                    # Media references stored in cached texts belong to an earlier run and
+                    # may now point at unrelated or missing files, so drop them.
+                    websource.text = strip_media_refs(websource.text)
+                    websource.title = strip_media_refs(websource.title)
                 return cache_results
 
         # Run actual search
         search_result = super().search(query)
-        self._add_to_cache(query, search_result)
+        # Never cache an empty result: a single failed or empty answer would otherwise
+        # be served for the rest of the session, hiding later successful lookups.
+        if getattr(search_result, "sources", None):
+            self._add_to_cache(query, search_result)
         return search_result
 
     def search_cache(self, query: Query) -> SearchResult:

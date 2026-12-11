@@ -1,0 +1,13 @@
+# 反向图片搜索使用的公网图片地址前缀。
+#
+# 本地图片按文件名拼成  base_url + <文件名>，例如：
+#   in/example/sahara.jpg
+#     -> https://raw.githubusercontent.com/MASKWA-DL/factcheck-images/main/images/sahara.jpg
+#
+# 要求：
+#   1. 仓库必须是 public（私有仓库的 raw 链接需要 token，外部服务拉不到）
+#   2. 分支与仓库默认分支一致（当前为 main）
+#   3. 仓库里的文件名要与本地文件名完全一致（区分大小写，空格和中文容易导致 URL 编码问题）
+#   4. 文件刚推送后可能有 CDN 缓存延迟，通常几十秒内生效
+
+base_url: "https://raw.githubusercontent.com/MASKWA-DL/factcheck-images/main/images/"
