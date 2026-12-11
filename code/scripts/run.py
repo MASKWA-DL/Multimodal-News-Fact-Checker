@@ -1,25 +1,10 @@
 """Minimal running example for a multimodal fact-check."""
 
 import json
-from datetime import datetime
-from pathlib import Path
 
 from factcheck.fact_checker import FactChecker
 from factcheck.common import Image
-
-
-def make_run_dir(base: str = "out/fact-check") -> Path:
-    """Creates a fresh output directory for this run. The name is derived from the
-    start time and never reuses an existing directory, so earlier reports are kept."""
-    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    root = Path(base)
-    run_dir = root / stamp
-    index = 1
-    while run_dir.exists():
-        index += 1
-        run_dir = root / f"{stamp}_{index}"
-    run_dir.mkdir(parents=True, exist_ok=True)
-    return run_dir
+from factcheck.utils.run_dir import make_run_dir
 
 
 output_dir = make_run_dir()

@@ -2,6 +2,7 @@ import multiprocessing
 import re
 import sys
 import time
+from pathlib import Path
 from typing import Sequence, Any
 
 import numpy as np
@@ -143,12 +144,14 @@ class FactChecker:
         # Verify each single extracted claim
         docs = []
         metas = []
-        for claim in claims:  # TODO: parallelize
+        for index, claim in enumerate(claims, start=1):  # TODO: parallelize
             doc, meta = self.verify_claim(claim)
             docs.append(doc)
             metas.append(meta)
             if logger.target_dir is not None:
-                doc.save_to(logger.target_dir)
+                # One sub-directory per claim, otherwise every report would be
+                # written next to the others and only the last one would survive.
+                doc.save_to(Path(logger.target_dir) / f"claim_{index:02d}")
 
         aggregated_veracity = aggregate_predictions([doc.verdict for doc in docs])
         logger.log(bold(f"So, the overall veracity is: {aggregated_veracity.value}"))
