@@ -1,3 +1,4 @@
+﻿import re as _re
 from dataclasses import dataclass
 from typing import Collection
 from pathlib import Path
@@ -9,6 +10,7 @@ from PIL.Image import open as pillow_open
 from markdown_pdf import MarkdownPdf, Section
 
 from factcheck.common import Action, Claim, Label, Evidence
+from factcheck.common.label import label_zh, run_status_zh
 from factcheck.common.medium import media_registry
 from factcheck.utils.sample_id import compute_sample_id
 
@@ -92,6 +94,11 @@ class Report:
     def __init__(self, claim: Claim):
         self.claim = claim
         self.record = []
+        # Runtime state, reported separately from the fact verdict (规约 FC-16).
+        self.run_status = "completed"
+        self.conflicts = []      # contradictory evidence found after the fact-check
+        self.conflict_check_error = None  # why the conflict check could not finish
+        self.tool_failures = 0   # search calls that errored during this claim
         # Stable across runs, unlike the run id which is derived from the start time.
         self.sample_id = compute_sample_id(claim.text, [image.path_to_file for image in claim.images])
         # if claim.original_context.interpretation:
@@ -143,9 +150,16 @@ class Report:
 
         result = {
             "sample_id": self.sample_id,
+            "run_status": self.run_status,
+            "run_status_zh": run_status_zh(self.run_status),
             "claim": self.claim.text,
             "verdict": self.verdict.name if self.verdict else None,
+            "verdict_zh": label_zh(self.verdict),
             "justification": self.justification,
+            "open_issues": self.get_open_issues(),
+            "conflicts": self.conflicts,
+            "conflict_check_error": self.conflict_check_error,
+            "tool_failures": self.tool_failures,
             "actions": [str(action) for action in self.get_all_actions()],
             "evidence": evidence,
             "dropped_sources": dropped,
@@ -171,6 +185,8 @@ class Report:
                 for verdict in verdicts:
                     counts[verdict.status] = counts.get(verdict.status, 0) + 1
                     reasons.extend(verdict.reasons)
+                # No per-source records (e.g. an empty search batch) must not inflate the
+                # source counts; the batch counter above already records it.
                 reasons.extend(evidence.quality.reasons)
                 if not verdicts or all(verdict.status == "excluded" for verdict in verdicts):
                     empty_batches += 1
@@ -182,6 +198,34 @@ class Report:
             "reasons": list(dict.fromkeys(reasons)),
         }
 
+    def get_open_issues(self) -> list[str]:
+        """Lists what is still unresolved, so the report does not hide its gaps."""
+        issues: list[str] = []
+        quality = self.get_evidence_quality()
+        counts = dict(quality.get("counts") or {})
+        if quality.get("batches") and not any(counts.values()):
+            # Evidence without per-source records: fall back to the batch statuses.
+            for block in self.record:
+                if not isinstance(block, EvidenceBlock):
+                    continue
+                for evidence in block.evidences:
+                    if evidence.quality is not None:
+                        counts[evidence.quality.status] = counts.get(evidence.quality.status, 0) + 1
+        if self.verdict == Label.NEI:
+            issues.append("核验正常完成，但有效证据不足以支持或反驳该主张")
+        if counts.get("pending"):
+            issues.append(f"{counts['pending']} 条来源的检查未能完成，未计入已核实证据")
+        if counts.get("excluded"):
+            issues.append(f"{counts['excluded']} 条来源被剔除，原因见报告的来源明细")
+        if self.conflicts:
+            issues.append(f"有 {len(self.conflicts)} 条已采纳证据与另一条证据互相矛盾，无法消解")
+        elif self.conflict_check_error:
+            issues.append(f"证据冲突检查未完成（{self.conflict_check_error}），可能仍有未发现的冲突")
+        if self.tool_failures:
+            issues.append(f"本次有 {self.tool_failures} 次检索调用失败")
+        if quality.get("batches") and not counts.get("accepted"):
+            issues.append("没有任何来源通过证据质量检查")
+        return issues
     def has_accepted_evidence(self) -> bool:
         """True if at least one usable source survived the quality gate.
 
@@ -198,7 +242,9 @@ class Report:
                 verdicts = getattr(evidence.quality, "source_verdicts", []) or []
                 if not verdicts:
                     return True  # result without sources, e.g. a non-search tool
-                if any(verdict.status != "excluded" for verdict in verdicts):
+                # Only sources that passed every check may support a definite verdict;
+                # "pending" sources are kept for further searches but are not proof.
+                if any(verdict.status == "accepted" for verdict in verdicts):
                     return True
         return False
 
@@ -230,6 +276,14 @@ class Report:
         for reference, filename in prepared.items():
             report_str = report_str.replace(reference, f"![image](media/{filename})")
 
+        # Only references that cannot be resolved are dropped; valid images are already
+        # converted to markdown links above and stay in the exported report.
+        def _drop_unresolved(match):
+            return match.group(0) if match.group(0) in prepared else "[图片]"
+
+        # Also catches non-numeric leftovers such as "<image:k>".
+        report_str = _re.sub(r"<(?:image|video|audio):[^>\s]+>", _drop_unresolved, report_str)
+
         # Save the Markdown file
         with open(directory / "report.md", "w") as f:
             f.write(report_str)
@@ -260,14 +314,50 @@ class Report:
         return source.name
 
     def __str__(self):
-        doc_str = f'> Sample ID: `{self.sample_id}`\n\n## Claim\n{self.claim}'
+        doc_str = (f'> Sample ID: `{self.sample_id}`\n'
+                   f'> 运行状态：{run_status_zh(self.run_status)}\n\n'
+                   f'## Claim\n{self.claim}')
         if self.record:
             doc_str += "\n\n" + "\n\n".join([str(block) for block in self.record])
         if self.verdict:
-            doc_str += f"\n\n### Verdict: {self.verdict.name}"
+            doc_str += f"\n\n### Verdict: {self.verdict.name}（{label_zh(self.verdict)}）"
         if self.justification:
             doc_str += f"\n\n### Justification\n{self.justification}"
+        doc_str += self.get_sources_section()
+        doc_str += self.get_issues_section()
+        # Media references stay intact here: this string is also used to build prompts,
+        # and removing them would hide the input image from the model.
         return doc_str
+
+    def get_sources_section(self) -> str:
+        """Lists every kept and dropped source with its verdict, mirroring result.json."""
+        kept_lines, dropped_lines = [], []
+        for block in self.record:
+            if not isinstance(block, EvidenceBlock):
+                continue
+            for evidence in block.evidences:
+                verdicts = list(getattr(evidence.quality, "source_verdicts", []) or [])
+                by_entry = {verdict.entry_id: verdict for verdict in verdicts if verdict.entry_id}
+                for source in getattr(evidence.raw, "sources", None) or []:
+                    verdict = by_entry.get(getattr(source, "quality_entry_id", None))
+                    status = verdict.status if verdict else "accepted"
+                    kept_lines.append(f"- [{status}] {source.url}")
+                for verdict in verdicts:
+                    if verdict.status in ("excluded", "downgraded"):
+                        reason = verdict.reasons[0] if verdict.reasons else ""
+                        dropped_lines.append(f"- [{verdict.status}] {verdict.url} {reason}".strip())
+        if not kept_lines and not dropped_lines:
+            return ""
+        lines = ["\n\n## 来源清单"] + kept_lines
+        if dropped_lines:
+            lines.append("\n被剔除或未采用的来源：")
+            lines.extend(dropped_lines)
+        return "\n".join(lines)
+    def get_issues_section(self) -> str:
+        issues = self.get_open_issues()
+        if not issues:
+            return ""
+        return "\n\n## 未解决的问题\n" + "\n".join(f"- {issue}" for issue in issues)
 
     def add_reasoning(self, text: str):
         self.record.append(ReasoningBlock(text))

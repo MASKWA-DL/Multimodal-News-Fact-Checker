@@ -17,8 +17,8 @@ NOT_SYMBOL = 'Unimportant'
 class JudgePrompt(Prompt):
     template_file_path = "factcheck/prompts/judge.md"
     name = "JudgePrompt"
-    retry_instruction = ("(Do not forget to choose one option from Decision Options "
-                         "and enclose it in backticks like `this`)")
+    retry_instruction = ("(End your answer with a separate line exactly like "
+                         "`Final Verdict: <option value>` using one of the Decision Options)")
 
     def __init__(self, doc: Report,
                  classes: Collection[Label],
@@ -446,29 +446,65 @@ def extract_actions(answer: str, limit=5) -> list[Action]:
     return actions
 
 
-def extract_verdict(response: str, classes: Collection[Label]) -> Optional[Label]:
-    answer = extract_last_code_span(response)
-    answer = re.sub(r'[^\w\-\s]', '', answer).strip().lower()
-
-    if not answer:
-        pattern = re.compile(r'\*\*(.*)\*\*', re.DOTALL)
-        matches = pattern.findall(response) or ['']
-        answer = matches[0]
-
-    try:
-        label = Label(answer)
-        assert label in classes
-        return label
-
-    except ValueError:
-        # TODO: Verify if this is necessary
-        # Maybe the label is a substring of the response
-        for c in classes:
-            if c.value in response:
-                return c
-
+def _match_label(text: str, classes: Collection[Label]) -> Optional[Label]:
+    """Exact label match; no character stripping that could turn `sup/ported` into a label."""
+    candidate = (text or "").strip().strip("`").strip().strip("*").strip()
+    if not candidate:
+        return None
+    lowered = candidate.lower()
+    for label in classes:
+        if lowered == label.value or lowered == label.name.lower():
+            return label
     return None
 
+
+def extract_verdict(response: str, classes: Collection[Label]) -> Optional[Label]:
+    """Reads the verdict from an explicit ``Final Verdict: <label>`` line.
+
+    Falls back to a line that consists of nothing but a label. Arbitrary prose is never
+    mined for labels ("This claim is not `supported`." stays unparsable) and a response
+    that names several different labels is rejected as ambiguous."""
+    if not response:
+        return None
+    text = str(response).strip()
+    if text.startswith("```"):
+        fenced = text.splitlines()
+        closing = fenced[-1].strip().startswith("```") if len(fenced) > 1 else False
+        text = "\n".join(fenced[1:-1] if closing else fenced[1:])
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+
+    field_lines = []
+    for index, line in enumerate(lines):
+        match = re.match(r"(?i)^final\s+verdict\s*[::]\s*(.+)$", line)
+        if match:
+            field_lines.append((index, match.group(1)))
+
+    bare_labels = [label for label in (_match_label(line, classes) for line in lines) if label]
+
+    if field_lines:
+        # Exactly one explicit verdict, and it must be the final non-empty line.
+        if len(field_lines) > 1:
+            return None
+        index, value = field_lines[0]
+        if index != len(lines) - 1:
+            return None  # something follows the verdict (correction, caveat, ...)
+        chosen = _match_label(value, classes)
+        if chosen is None:
+            return None
+        if any(label != chosen for label in bare_labels):
+            return None
+        return chosen
+    # Legacy format: the label must be the final line on its own, and no other label
+    # may appear elsewhere (a trailing "Correction: I withdraw..." therefore fails).
+    last = _match_label(lines[-1], classes)
+    if last is None:
+        return None
+    if any(label != last for label in bare_labels):
+        return None
+    return last
 
 def extract_queries(response: str) -> list:
     from factcheck.tools import WebSearch
@@ -528,3 +564,41 @@ class EventMatchPrompt(Prompt):
         if any(number < 1 or number > self.n_sources for number in numbers):
             return None
         return {"flagged": sorted(set(numbers))}
+
+class ConflictPrompt(Prompt):
+    """Asks whether two accepted excerpts contradict each other on the key fact."""
+    template_file_path = "factcheck/prompts/conflict_check.md"
+    name = "ConflictPrompt"
+
+    def __init__(self, claim_text: str, excerpts: list[str], snippet_len: int = 400):
+        self.n_excerpts = len(excerpts)
+        lines = [f"{index}. {text[:snippet_len]}"
+                 for index, text in enumerate(excerpts, start=1)]
+        super().__init__({
+            "[CLAIM]": remove_non_symbols(claim_text or ""),
+            "[EXCERPTS]": "\n".join(lines),
+        })
+        self.retry_instruction = (f"(Answer either `NONE` or a comma-separated list of excerpt numbers "
+                                  f"between 1 and {self.n_excerpts}. Do not explain.)")
+
+    def extract(self, response: str) -> dict | None:
+        """Same strict contract as EventMatchPrompt: complete `NONE` or bare numbers."""
+        if response is None:
+            return None
+        if isinstance(response, dict):
+            return response
+        if isinstance(response, (list, tuple)):
+            response = " ".join(str(part) for part in response)
+        text = str(response).strip().strip("`").strip().rstrip(".").strip()
+        if not text:
+            return None
+        if text.upper() == "NONE":
+            return {"conflicts": []}
+        if not re.fullmatch(r"\d+(\s*[,;]\s*\d+)*", text):
+            return None
+        numbers = [int(number) for number in re.findall(r"\d+", text)]
+        if not numbers or any(number < 1 or number > self.n_excerpts for number in numbers):
+            return None
+        if len(numbers) != len(set(numbers)):
+            return None  # duplicated numbers are a malformed answer
+        return {"conflicts": sorted(set(numbers))}

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+﻿from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
@@ -9,8 +9,10 @@ from factcheck.common.misc import WebSource
 
 @dataclass
 class SearchResult(Result):
-    """A collection of web sources."""
+    """A collection of web sources. ``failed`` marks a tool error, which must not be
+    confused with a successful search that simply found nothing."""
     sources: list[WebSource]
+    failed: bool = False
 
     def __str__(self):
         return "**Web Search Result**\n\n" +"\n\n".join(map(str, self.sources))
@@ -19,8 +21,8 @@ class SearchResult(Result):
 @dataclass
 class ReverseSearchResult(SearchResult):
     """Ships with additional object detection information next to the list of web sources."""
-    entities: dict[str, float]  # mapping between entity description and confidence score
-    best_guess_labels: list[str]
+    entities: dict[str, float] = field(default_factory=dict)  # entity -> confidence
+    best_guess_labels: list[str] = field(default_factory=list)
 
     def __str__(self):
         string_repr = "Google Vision's outputs"

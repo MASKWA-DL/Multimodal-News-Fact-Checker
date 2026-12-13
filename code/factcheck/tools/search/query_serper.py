@@ -1,4 +1,4 @@
-# Copyright 2024 Google LLC
+﻿# Copyright 2024 Google LLC
 
 
 """Class for querying the Google Serper API."""
@@ -65,7 +65,9 @@ class SerperAPI(RemoteSearchAPI):
             search_type=query.search_type,
         )
         web_sources = self._parse_results(output, query)
-        return SearchResult(web_sources)
+        # An empty payload means every request attempt failed, which differs from a
+        # successful search without hits.
+        return SearchResult(web_sources, failed=not bool(output))
 
     def _call_serper_api(
             self,

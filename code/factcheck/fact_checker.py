@@ -1,5 +1,6 @@
-import json
+﻿import json
 import multiprocessing
+import shutil
 import re
 import sys
 import time
@@ -10,20 +11,23 @@ from typing import Sequence, Any
 import numpy as np
 
 from factcheck.common import logger, Claim, Content, Report, Label, Medium, Action
-from factcheck.common.errors import InputError
-from factcheck.common.label import DEFAULT_LABEL_DEFINITIONS
+from factcheck.common.errors import InputError, VerificationError
+from factcheck.common.label import DEFAULT_LABEL_DEFINITIONS, label_zh
 from factcheck.common.modeling import make_model
 from factcheck.modules.actor import Actor
 from factcheck.modules.claim_extractor import ClaimExtractor
 from factcheck.modules.doc_summarizer import DocSummarizer
 from factcheck.modules.judge import Judge
+from factcheck.modules.conflict_checker import ConflictChecker
 from factcheck.modules.evidence_checker import EvidenceChecker
+from factcheck.common.errors import VerificationError
 from factcheck.modules.planner import Planner
 from factcheck.procedure import get_procedure
 from factcheck.tools import *
 from factcheck.tools.tool import get_available_actions
 from factcheck.utils.console import gray, light_blue, bold, sec2mmss
 from factcheck.utils.parsing import MEDIA_REF_REGEX
+from factcheck.utils.publish import publish
 from factcheck.utils.utils import cleanup_memory
 
 
@@ -65,7 +69,7 @@ class FactChecker:
 
         if classes is None:
             if class_definitions is None:
-                classes = [Label.SUPPORTED, Label.NEI, Label.REFUTED]
+                classes = [Label.SUPPORTED, Label.NEI, Label.REFUTED, Label.MISCAPTIONED]
                 class_definitions = DEFAULT_LABEL_DEFINITIONS
             else:
                 classes = list(class_definitions.keys())
@@ -84,6 +88,7 @@ class FactChecker:
         if self.evidence_checker is not None:
             for tool in tools:
                 tool.evidence_checker = self.evidence_checker
+        self.conflict_checker = ConflictChecker(llm=self.llm) if check_evidence_quality else None
 
         available_actions = get_available_actions(tools, available_actions)
 
@@ -178,6 +183,8 @@ class FactChecker:
         try:
             content = Content(content) if isinstance(content, str) else content
             claims = self.claim_extractor.extract_claims(content)
+            if not claims:
+                raise VerificationError("未从输入中提取到任何可核验主张，本次核验未完成。")
             run_meta["claim_count"] = len(claims)
             run_meta["claims"] = [str(claim) for claim in claims]
             save_run_meta()
@@ -187,25 +194,37 @@ class FactChecker:
                 doc, meta = self.verify_claim(claim)
                 docs.append(doc)
                 metas.append(meta)
-                run_meta["completed_claims"] = index
-                run_meta["sample_ids"].append(doc.sample_id)
-                run_meta["verdicts"].append(doc.verdict.name if doc.verdict else None)
-                save_run_meta()
 
                 if run_dir is not None:
                     # One sub-directory per claim, otherwise every report would be
                     # written next to the others and only the last one would survive.
                     claim_dir = run_dir / f"claim_{index:02d}"
-                    doc.save_to(claim_dir)
-                    # Same structured export as the single-claim entry, so both
-                    # entry points deliver comparable results.
-                    doc.save_result(claim_dir, extra={
-                        "run_id": run_dir.name,
-                        "claim_index": index,
-                        "claim_count": len(claims),
-                        "report": str(claim_dir / "report.md"),
-                    })
+                    staging = claim_dir / "_staging"
+                    try:
+                        staging.mkdir(parents=True, exist_ok=True)
+                        doc.save_to(staging)
+                        # Same structured export as the single-claim entry, so both
+                        # entry points deliver comparable results.
+                        doc.save_result(staging, extra={
+                            "run_id": run_dir.name,
+                            "claim_index": index,
+                            "claim_count": len(claims),
+                            "report": str(claim_dir / "report.md"),
+                        })
+                        publish(staging, claim_dir)
+                    finally:
+                        # A failed claim must not leave a half-written staging directory.
+                        shutil.rmtree(staging, ignore_errors=True)
 
+                # Counted only after the claim's artifacts are published.
+                run_meta["completed_claims"] = index
+                run_meta["sample_ids"].append(doc.sample_id)
+                run_meta["verdicts"].append(doc.verdict.name if doc.verdict else None)
+                save_run_meta()
+
+            aggregated = aggregate_verdicts([doc.verdict for doc in docs])
+            run_meta["overall_verdict"] = aggregated.name
+            run_meta["overall_verdict_zh"] = label_zh(aggregated)
             run_meta["status"] = "completed"
         except InputError as e:
             run_meta["status"] = "invalid_input"
@@ -231,7 +250,7 @@ class FactChecker:
             run_meta["finished_at"] = datetime.now().isoformat(timespec="seconds")
             save_run_meta()
 
-        aggregated_veracity = aggregate_predictions([doc.verdict for doc in docs])
+        aggregated_veracity = aggregate_verdicts([doc.verdict for doc in docs])
         logger.log(bold(f"So, the overall veracity is: {aggregated_veracity.value}"))
         fc_duration = time.time() - start
         logger.log(f"Fact-check took {sec2mmss(fc_duration)}.")
@@ -267,27 +286,56 @@ class FactChecker:
 
         judge_reasoning = self.judge.get_latest_reasoning()
 
+        # A tool outage is a runtime state, not "not enough information".
+        searcher = self.actor._get_searcher() if hasattr(self.actor, "_get_searcher") else None
+        if searcher is not None:
+            doc.tool_failures = int(getattr(searcher, "failed_searches", 0))
+            if (searcher.failed_searches and not searcher.successful_searches
+                    and not doc.has_accepted_evidence()):
+                raise VerificationError(
+                    "所有检索工具均未成功返回，无法判断该主张。这属于核验未完成，不能记为证据不足。")
+
         # Sufficiency gate: without evidence that survived the quality check, no
         # support/refutation can be justified, whatever the judge concluded.
+        original_label = label
+        overriding_reason = None
         if (self.evidence_checker is not None
-                and label in (Label.SUPPORTED, Label.REFUTED)
+                and label in (Label.SUPPORTED, Label.REFUTED, Label.MISCAPTIONED)
                 and not doc.has_accepted_evidence()):
-            original_label = label
             logger.warning("No evidence passed the quality check; the verdict is set to NEI.")
             doc.add_reasoning("## Evidence Quality\nNo source survived the quality check, "
                               "so the claim can neither be supported nor refuted.")
-            # Rewrite the final judgement so the text does not contradict the label, and
-            # keep the earlier conclusion clearly marked as overturned.
+            overriding_reason = ("no source survived the evidence quality check, so there is no "
+                                 "basis for supporting or refuting the claim")
+            label = Label.NEI
+
+        # Unresolvable contradictions between accepted sources block a definite verdict.
+        conflict_checker = getattr(self, "conflict_checker", None)
+        if conflict_checker is not None:
+            conflicts = conflict_checker.find_conflicts(doc, str(claim.text))
+            doc.conflicts = conflicts
+            doc.conflict_check_error = getattr(conflict_checker, "last_error", None)
+            if conflicts:
+                conflict_lines = "\n".join(
+                    "- {} ({}): {}".format(item["action"], item["url"], item["excerpt"][:120])
+                    for item in conflicts)
+                doc.add_reasoning(
+                    "## Evidence Conflict\nThe accepted evidence contradicts itself on the key fact:\n"
+                    + conflict_lines)
+                if label != Label.NEI:
+                    overriding_reason = ("the accepted sources contradict each other on the key fact "
+                                         "and the conflict could not be resolved")
+                    label = Label.NEI
+
+        # The final judgement must match the label that is actually reported.
+        if overriding_reason and original_label != Label.NEI:
             doc.add_reasoning(
                 "## Final Judgement\n"
-                f"The earlier judgement `{original_label.name.lower()}` was overturned: no source survived "
-                "the evidence quality check, so there is no basis for supporting or refuting the claim. "
-                f"The claim is therefore `{Label.NEI.name.lower()}`.")
+                f"The earlier judgement `{original_label.name.lower()}` was overturned: "
+                f"{overriding_reason}. The claim is therefore `{Label.NEI.name.lower()}`.")
             doc.add_reasoning("## Overturned Intermediate Judgement\n" + judge_reasoning)
-            label = Label.NEI
         else:
             doc.add_reasoning("## Final Judgement\n" + judge_reasoning)
-
         # Summarize the fact-check and use the summary as justification
         if label == Label.REFUSED_TO_ANSWER:
             logger.warning("The model refused to answer.")
@@ -307,20 +355,29 @@ class FactChecker:
         return doc, meta
 
 
-def aggregate_predictions(veracities: Sequence[Label]) -> Label:
-    # If all predicted labels are the same label, return that label
-    if len(set(veracities)) == 1:
-        return veracities[0]
+def aggregate_verdicts(verdicts: Sequence[Label]) -> Label:
+    """Combines per-claim verdicts into the overall verdict.
 
-    # Otherwise, apply this aggregation
-    veracities = np.array(veracities)
-    if np.any(veracities == Label.REFUSED_TO_ANSWER):
-        return Label.REFUSED_TO_ANSWER
-    elif np.any(veracities == Label.REFUTED):
-        return Label.REFUTED
-    elif np.any(veracities == Label.CONFLICTING):
-        return Label.CONFLICTING
-    elif np.any(veracities == Label.CHERRY_PICKING):
-        return Label.CHERRY_PICKING
-    else:
+    Rule (to be confirmed by both members, see plan.md 阶段 3):
+      1. any claim refuted        -> refuted
+      2. else any claim misleading -> misleading
+      3. else all claims supported -> supported
+      4. otherwise                 -> not enough information
+
+    A partially supported article is therefore never reported as supported.
+    """
+    verdicts = list(verdicts)
+    if not verdicts:
         return Label.NEI
+    if any(verdict == Label.REFUTED for verdict in verdicts):
+        return Label.REFUTED
+    if any(verdict == Label.MISCAPTIONED for verdict in verdicts):
+        return Label.MISCAPTIONED
+    if all(verdict == Label.SUPPORTED for verdict in verdicts):
+        return Label.SUPPORTED
+    return Label.NEI
+
+
+def aggregate_predictions(veracities: Sequence[Label]) -> Label:
+    """Backwards-compatible alias of :func:`aggregate_verdicts`."""
+    return aggregate_verdicts(veracities)

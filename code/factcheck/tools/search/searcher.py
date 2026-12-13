@@ -1,4 +1,4 @@
-import re
+﻿import re
 from datetime import date
 from typing import Any, Optional
 
@@ -131,13 +131,33 @@ class Searcher(Tool):
 
         for search_engine in list(self.search_apis.values()):
             is_reverse_engine = isinstance(search_engine, (GoogleVisionAPI, SerperLensAPI))
-            if isinstance(query, ImageQuery) and query.search_type == 'reverse' and is_reverse_engine:
-                search_result = search_engine.search(query)
-            elif isinstance(query, TextQuery) and (
-                    query.search_type == 'search' or query.search_type == 'images') and not is_reverse_engine:
-                search_result = search_engine.search(query)
-            else:
+            try:
+                if isinstance(query, ImageQuery) and query.search_type == 'reverse' and is_reverse_engine:
+                    search_result = search_engine.search(query)
+                elif isinstance(query, TextQuery) and (
+                        query.search_type == 'search' or query.search_type == 'images') and not is_reverse_engine:
+                    search_result = search_engine.search(query)
+                else:
+                    continue
+            except Exception as e:
+                # One broken tool must not abort the run; record it and try the next one.
+                self.total_searches += 1
+                self.failed_searches += 1
+                self.stats[search_engine.name] = self.stats.get(search_engine.name, 0) + 1
+                logger.warning(f"Search engine '{type(search_engine).__name__}' failed: {e}")
                 continue
+
+            self.total_searches += 1
+            if getattr(search_result, "failed", False):
+                self.failed_searches += 1
+                logger.warning(f"Search engine '{type(search_engine).__name__}' failed: "
+                               f"{getattr(search_result, 'host_error', 'unknown error')}")
+            elif getattr(search_result, "skip_reason", None):
+                self.skipped_searches += 1
+                logger.warning(f"Search engine '{type(search_engine).__name__}' skipped: "
+                               f"{search_result.skip_reason}")
+            else:
+                self.successful_searches += 1
 
             # Remove known websites from search result and apply limit
             search_result.sources = self._remove_known_web_sources(search_result.sources)[:query.limit]
@@ -186,6 +206,10 @@ class Searcher(Tool):
         self.known_web_sources = set()
         self._known_by_url = {}
         self.stats = {s.name: 0 for s in self.search_apis.values()}
+        self.total_searches = 0
+        self.failed_searches = 0
+        self.successful_searches = 0
+        self.skipped_searches = 0
 
     def _postprocess_results(self, results: list[WebSource]) -> list[WebSource]:
         """Modifies the results text to avoid jinja errors when used in prompt."""
@@ -272,6 +296,10 @@ class Searcher(Tool):
         return {
             "Total searches": total_searches,
             "Search engine calls": self.stats,
+            "Total searches": self.total_searches,
+            "Failed searches": self.failed_searches,
+            "Skipped searches": self.skipped_searches,
+            "Successful searches": self.successful_searches,
         }
 
     def set_date_restriction(self, until: date):

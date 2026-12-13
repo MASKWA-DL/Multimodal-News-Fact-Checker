@@ -1,13 +1,16 @@
-"""Minimal running example for a multimodal fact-check."""
+﻿"""Minimal running example for a multimodal fact-check."""
 
 import json
 import os
+import shutil
 import sys
 from datetime import datetime
 
 from factcheck.fact_checker import FactChecker
 from factcheck.common import Image, logger
 from factcheck.common.errors import InputError
+from factcheck.common.label import run_status_zh
+from factcheck.utils.publish import publish
 from factcheck.utils.run_dir import make_run_dir
 
 
@@ -52,10 +55,13 @@ try:
     fact_checker = FactChecker(llm=MODEL)
     report, meta = fact_checker.verify_claim(claim)
 
-    report.save_to(output_dir)
+    # Write into a staging directory first: a half-written run must not look complete.
+    staging = output_dir / "_staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    report.save_to(staging)
 
     stats = meta.get("Statistics", {})
-    report.save_result(output_dir, extra={
+    report.save_result(staging, extra={
         "run_id": output_dir.name,
         "sample": SAMPLE,
         "model": MODEL,
@@ -63,8 +69,11 @@ try:
         "stats": stats,
     })
 
-    with open(output_dir / "stats.json", "w", encoding="utf-8") as f:
+    with open(staging / "stats.json", "w", encoding="utf-8") as f:
         json.dump(stats, f, ensure_ascii=False, indent=2, default=str)
+
+    # Publish only when every artifact exists; a failed move rolls back.
+    publish(staging, output_dir)
 
     run_meta.update({
         "sample_id": report.sample_id,
@@ -94,6 +103,21 @@ finally:
     run_meta["status"] = status
     run_meta["finished_at"] = datetime.now().isoformat(timespec="seconds")
     save_run_meta()
+    if status != "completed":
+        shutil.rmtree(output_dir / "_staging", ignore_errors=True)
+        # A failed run still leaves a readable record of why it ended, but never a
+        # fact verdict (规约 FC-13 / FC-16).
+        with open(output_dir / "run_record.json", "w", encoding="utf-8") as f:
+            json.dump({
+                "run_id": run_meta["run_id"],
+                "run_status": status,
+                "run_status_zh": run_status_zh(status),
+                "error": run_meta["error"],
+                "started_at": run_meta["started_at"],
+                "finished_at": run_meta["finished_at"],
+                "sample": run_meta["sample"],
+                "verdict": None,
+            }, f, ensure_ascii=False, indent=2, default=str)
 
 if status != "completed":
     print(f"{status}: {run_meta['error']}", file=sys.stderr)

@@ -1,4 +1,4 @@
-"""Reverse image search through Serper's Google Lens endpoint."""
+﻿"""Reverse image search through Serper's Google Lens endpoint."""
 import hashlib
 import time
 from pathlib import Path
@@ -26,6 +26,8 @@ class SerperLensAPI(RemoteSearchAPI):
     instead of breaking the fact-check.
     """
     name = "serper_lens"
+    last_error: str | None = None
+    last_kind: str | None = None   # "missing" | "mismatch" | "error"
 
     def __init__(self, activate_cache: bool = True, timeout: int = 90, **kwargs):
         super().__init__(activate_cache=activate_cache, **kwargs)
@@ -34,7 +36,11 @@ class SerperLensAPI(RemoteSearchAPI):
         self.api_key = api_keys["serper_api_key"]
         self.timeout = timeout
         self.public_base_url = self._load_public_base_url()
-        self._verified: dict[tuple[str, str], bool] = {}
+        self._verified: dict[tuple, bool] = {}
+        self.last_error = None
+        self.last_kind = None
+
+    # ------------------------------------------------------------------ hosting
 
     @staticmethod
     def _load_public_base_url() -> str | None:
@@ -51,34 +57,6 @@ class SerperLensAPI(RemoteSearchAPI):
             return None
         return base if base.endswith("/") else base + "/"
 
-    def _resolve_public_url(self, image) -> str | None:
-        """Returns the public URL of the given image, or None if it is not published.
-
-        The published copy may use a different but equivalent extension (e.g. the
-        local file is a .webp while the repository holds a .jpg), so alternatives
-        are probed as well.
-
-        A reachable URL only proves that *a* file exists there, not that it is the
-        image being checked. The published copy is therefore downloaded once and
-        compared visually with the local file; a same-named but different picture is
-        rejected instead of silently used."""
-        if not self.public_base_url:
-            return None
-
-        candidates = [image.path_to_file.name]
-        for suffix in (".jpg", ".jpeg", ".png"):
-            alternative = image.path_to_file.with_suffix(suffix).name
-            if alternative not in candidates:
-                candidates.append(alternative)
-
-        for name in candidates:
-            url = self.public_base_url + name
-            if self._is_verified(image.path_to_file, url):
-                return url
-
-        logger.warning(f"Image not published to the image host: {candidates}")
-        return None
-
     @staticmethod
     def _content_digest(path) -> str | None:
         """SHA-256 of the file content, or None if it cannot be read."""
@@ -87,25 +65,38 @@ class SerperLensAPI(RemoteSearchAPI):
         except OSError:
             return None
 
+    def _fail(self, kind: str, reason: str) -> bool:
+        """Records why a candidate URL cannot be used and returns False.
+
+        ``kind`` is one of "missing" (not published), "mismatch" (a different picture)
+        or "error" (the host is unusable right now)."""
+        self.last_kind = kind
+        self.last_error = reason
+        return False
+
     def _is_verified(self, local_path, url: str) -> bool:
         """True if the URL is reachable and shows the same picture as the local file.
 
-        The cache key is the local file's *content digest* plus the URL, so a replaced
-        file is re-checked even when its path, size and modification time stay identical.
-        The cache only lives as long as this search API instance, i.e. one run."""
+        Only *positive* results are cached. Network errors, empty responses and decoding
+        failures are transient, so caching them would keep a recovered host unusable for
+        the rest of the run. The cache key includes the local file's content digest, so a
+        replaced file is re-checked as well."""
         local_path = Path(local_path)
         key = (str(local_path), self._content_digest(local_path), url)
-        cached = self._verified.get(key)
-        if cached is not None:
-            return cached
+        if self._verified.get(key):
+            return True
 
         try:
             head = requests.head(url, timeout=20, allow_redirects=True)
         except requests.RequestException as e:
             logger.warning(f"Could not reach the image host: {e}")
-            return False
+            return self._fail("error", f"图片仓库不可访问：{type(e).__name__}")
+
         if head.status_code != 200:
-            return False
+            if head.status_code == 404:
+                return self._fail("missing", "图片未发布到图片仓库")
+            # 403 / 429 / 5xx and any other status mean the host is not usable now.
+            return self._fail("error", f"图片仓库返回 HTTP {head.status_code}")
 
         try:
             response = requests.get(url, timeout=60)
@@ -113,40 +104,62 @@ class SerperLensAPI(RemoteSearchAPI):
             published = response.content
         except requests.RequestException as e:
             logger.warning(f"Could not download the published image: {e}")
-            return False
+            return self._fail("error", f"图片仓库下载失败：{type(e).__name__}")
+
+        if not published:
+            return self._fail("error", "图片仓库返回空内容")
 
         comparison = compare_images(local_path, published)
+        if comparison.get("reason") == "unreadable_image":
+            # One of the two files cannot be decoded: a host-side problem, not a mismatch.
+            return self._fail("error", "图片仓库返回的图片无法解码")
         if not comparison["same"]:
             logger.warning(f"The published file does not match the local image and is ignored: {url} "
                            f"({comparison})")
-            self._verified[key] = False
-            return False
+            return self._fail("mismatch", "已发布图片与本地图片不一致")
 
         self._verified[key] = True
         return True
 
-    def _call_api(self, query: ImageQuery) -> ReverseSearchResult:
-        assert query.image, "An image is required for reverse image search."
+    def _resolve_public_url(self, image) -> str | None:
+        """Returns the public URL of the given image, or None if it cannot be used.
 
-        public_url = self._resolve_public_url(query.image)
-        if public_url is None:
-            logger.warning("Reverse image search skipped: no public URL available for this image.")
-            return self._empty_result(query)
+        All candidate extensions are probed and their outcomes kept, so the verdict does
+        not depend on the order of the attempts: a real host error anywhere outranks a
+        picture mismatch, which outranks "not published at all"."""
+        self.last_error = None
+        self.last_kind = None
+        if not self.public_base_url:
+            self._fail("error", "未配置图片仓库")
+            return None
 
-        payload = self._request(public_url, query)
-        if payload is None:
-            return self._empty_result(query)
+        candidates = [image.path_to_file.name]
+        for suffix in (".jpg", ".jpeg", ".png"):
+            alternative = image.path_to_file.with_suffix(suffix).name
+            if alternative not in candidates:
+                candidates.append(alternative)
 
-        # The endpoint occasionally answers with an empty match set for a valid image;
-        # one retry recovers most of those cases at the cost of a single extra call.
-        if not (payload.get("organic") or []):
-            logger.log("Reverse image search returned no matches; retrying once.")
-            time.sleep(2)
-            retry_payload = self._request(public_url, query)
-            if retry_payload is not None:
-                payload = retry_payload
+        outcomes: list[tuple[str, str]] = []
+        for name in candidates:
+            url = self.public_base_url + name
+            if self._is_verified(image.path_to_file, url):
+                self.last_error, self.last_kind = None, None
+                return url
+            outcomes.append((self.last_kind or "missing", self.last_error or ""))
 
-        return self._parse_results(payload, query)
+        for kind in ("error", "mismatch"):
+            for outcome_kind, reason in outcomes:
+                if outcome_kind == kind:
+                    self.last_kind, self.last_error = kind, reason
+                    logger.warning(f"Image not usable from the image host: {reason}")
+                    return None
+
+        self.last_kind = "missing"
+        self.last_error = "图片未发布到图片仓库"
+        logger.warning(f"Image not published to the image host: {candidates}")
+        return None
+
+    # ------------------------------------------------------------------- search
 
     def _request(self, public_url: str, query: ImageQuery) -> dict | None:
         header = {"X-API-KEY": self.api_key, "Content-Type": "application/json"}
@@ -160,6 +173,40 @@ class SerperLensAPI(RemoteSearchAPI):
         except requests.RequestException as e:
             logger.warning(f"Serper Lens request failed: {e}")
             return None
+
+    def _call_api(self, query: ImageQuery) -> ReverseSearchResult:
+        assert query.image, "An image is required for reverse image search."
+
+        public_url = self._resolve_public_url(query.image)
+        if public_url is None:
+            result = self._empty_result(query)
+            reason = self.last_error or "图片未发布到图片仓库"
+            # Failure and skip are mutually exclusive: a host problem is a tool failure,
+            # an unpublished or mismatching image is a deliberate skip.
+            if self.last_kind in ("missing", "mismatch"):
+                result.skip_reason = reason
+            else:
+                result.failed = True
+                result.host_error = reason
+            logger.warning(f"Reverse image search skipped: {reason}")
+            return result
+
+        payload = self._request(public_url, query)
+        if payload is None:
+            result = self._empty_result(query)
+            result.failed = True   # a tool error, not "no matches"
+            return result
+
+        # The endpoint occasionally answers with an empty match set for a valid image;
+        # one retry recovers most of those cases at the cost of a single extra call.
+        if not (payload.get("organic") or []):
+            logger.log("Reverse image search returned no matches; retrying once.")
+            time.sleep(2)
+            retry_payload = self._request(public_url, query)
+            if retry_payload is not None:
+                payload = retry_payload
+
+        return self._parse_results(payload, query)
 
     @staticmethod
     def _empty_result(query: ImageQuery) -> ReverseSearchResult:

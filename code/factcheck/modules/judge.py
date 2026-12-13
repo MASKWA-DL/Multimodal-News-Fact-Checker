@@ -1,7 +1,8 @@
-import dataclasses
+﻿import dataclasses
 
 from factcheck.common import Report, logger, Model, Prompt, Label
 from factcheck.common.label import DEFAULT_LABEL_DEFINITIONS
+from factcheck.common.errors import VerdictParseError
 from factcheck.prompts.prompts import JudgePrompt, JudgeNaively, JudgeMinimal
 
 
@@ -52,13 +53,12 @@ class Judge:
     def _generate_verdict(self, prompt: Prompt) -> Label:
         response = self.llm.generate(prompt)
 
-        if not response["verdict"]:
-            logger.warning(f"Error while generating verdict for response: {response['response']}"
-                           f"\nDefaulting to REFUSED.")
-            self.latest_reasoning = ""
-            return Label.REFUSED_TO_ANSWER
+        if not isinstance(response, dict) or not response.get("verdict"):
+            # Never guess a verdict from free text; stop the run as "not verified".
+            raise VerdictParseError(
+                "The model did not return one of the allowed verdicts in a parsable form.")
 
-        self.latest_reasoning = response["response"]
+        self.latest_reasoning = response.get("response", "")
         return response["verdict"]
 
     def get_latest_reasoning(self) -> str:
