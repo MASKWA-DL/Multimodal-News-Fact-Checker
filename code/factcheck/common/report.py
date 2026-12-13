@@ -40,7 +40,29 @@ class EvidenceBlock:
             summary = "No new evidence found."
         else:
             summary = "\n\n".join([str(e) for e in self.evidences if e.is_useful()])
-        return f"## Evidence\n{summary}"
+        return f"## Evidence\n{summary}{self.get_quality_note()}"
+
+    def get_quality_note(self) -> str:
+        """Compact record of what the quality gate accepted, kept for review or dropped."""
+        graded = [e for e in self.evidences if e.quality is not None]
+        if not graded:
+            return ""
+        counts = {"accepted": 0, "pending": 0, "downgraded": 0, "excluded": 0}
+        reasons = []
+        for evidence in graded:
+            for verdict in getattr(evidence.quality, "source_verdicts", []) or []:
+                counts[verdict.status] = counts.get(verdict.status, 0) + 1
+                reasons.extend(verdict.reasons)
+            reasons.extend(evidence.quality.reasons)
+        labels = {"accepted": "采纳", "pending": "待核实", "downgraded": "降级", "excluded": "排除"}
+        parts = [f"{labels[status]} {count}" for status, count in counts.items() if count]
+        total = sum(counts.values())
+        note = (f"\n\n> 证据质量检查：共 {total} 条来源（" + "、".join(parts)
+                + f"），检索批次 {len(graded)} 次。")
+        if reasons:
+            unique = list(dict.fromkeys(reasons))[:5]
+            note += "\n> " + "\n> ".join(f"- {reason}" for reason in unique)
+        return note
 
     @property
     def num_useful_evidences(self):
@@ -76,20 +98,48 @@ class Report:
         #     self.add_reasoning("## Interpretation\n" + claim.original_context.interpretation)
 
     def to_result(self, extra: dict = None) -> dict:
-        """Returns a machine-readable summary: sample, verdict, evidence and reasoning."""
-        evidence = []
+        """Returns a machine-readable summary: sample, verdict, evidence and reasoning.
+
+        Every kept source carries its own verdict; sources that the quality gate dropped
+        are listed separately so the filtering stays auditable."""
+        evidence, dropped = [], []
         for block in self.record:
             if not isinstance(block, EvidenceBlock):
                 continue
             for item in block.evidences:
-                for source in getattr(item.raw, "sources", None) or []:
+                verdicts = list(getattr(item.quality, "source_verdicts", []) or [])
+                by_entry = {verdict.entry_id: verdict for verdict in verdicts if verdict.entry_id}
+                by_url = {}
+                for verdict in verdicts:
+                    by_url.setdefault(verdict.url, verdict)
+
+                kept_sources = getattr(item.raw, "sources", None) or []
+                matched_entries = set()
+                for source in kept_sources:
+                    # Match on the per-candidate id first: two different texts from the
+                    # same URL must not inherit each other's verdict.
+                    entry_id = getattr(source, "quality_entry_id", None)
+                    verdict = by_entry.get(entry_id) if entry_id else None
+                    if verdict is None:
+                        verdict = by_url.get(source.url)
+                    if verdict is not None:
+                        matched_entries.add(verdict.entry_id)
                     evidence.append({
                         "url": source.url,
                         "title": source.title,
                         "date": source.date.isoformat() if source.date else None,
                         "summary": source.summary.text if source.summary else None,
                         "action": item.action.name,
+                        "quality": verdict.to_dict() if verdict is not None else None,
                     })
+
+                for verdict in verdicts:
+                    if verdict.entry_id:
+                        still_kept = verdict.entry_id in matched_entries
+                    else:
+                        still_kept = verdict.url in {source.url for source in kept_sources}
+                    if not still_kept:
+                        dropped.append({**verdict.to_dict(), "action": item.action.name})
 
         result = {
             "sample_id": self.sample_id,
@@ -98,11 +148,59 @@ class Report:
             "justification": self.justification,
             "actions": [str(action) for action in self.get_all_actions()],
             "evidence": evidence,
+            "dropped_sources": dropped,
+            "evidence_quality": self.get_evidence_quality(),
             "reasoning": self.get_all_reasoning(),
         }
         if extra:
             result.update(extra)
         return result
+
+    def get_evidence_quality(self) -> dict:
+        """Aggregates the per-source verdicts; batches and sources are counted apart."""
+        counts = {"accepted": 0, "pending": 0, "downgraded": 0, "excluded": 0}
+        reasons, batches, empty_batches = [], 0, 0
+        for block in self.record:
+            if not isinstance(block, EvidenceBlock):
+                continue
+            for evidence in block.evidences:
+                if evidence.quality is None:
+                    continue
+                batches += 1
+                verdicts = getattr(evidence.quality, "source_verdicts", []) or []
+                for verdict in verdicts:
+                    counts[verdict.status] = counts.get(verdict.status, 0) + 1
+                    reasons.extend(verdict.reasons)
+                reasons.extend(evidence.quality.reasons)
+                if not verdicts or all(verdict.status == "excluded" for verdict in verdicts):
+                    empty_batches += 1
+        return {
+            "counts": counts,
+            "sources_total": sum(counts.values()),
+            "batches": batches,
+            "batches_without_usable_source": empty_batches,
+            "reasons": list(dict.fromkeys(reasons)),
+        }
+
+    def has_accepted_evidence(self) -> bool:
+        """True if at least one usable source survived the quality gate.
+
+        Sources marked ``pending`` still count: they were kept because a check could not
+        be completed, not because they were found to be bad."""
+        for block in self.record:
+            if not isinstance(block, EvidenceBlock):
+                continue
+            for evidence in block.evidences:
+                if not evidence.is_useful():
+                    continue
+                if evidence.quality is None:
+                    return True
+                verdicts = getattr(evidence.quality, "source_verdicts", []) or []
+                if not verdicts:
+                    return True  # result without sources, e.g. a non-search tool
+                if any(verdict.status != "excluded" for verdict in verdicts):
+                    return True
+        return False
 
     def save_result(self, directory: str | Path, extra: dict = None) -> Path:
         """Writes the machine-readable result next to the report and returns its path."""

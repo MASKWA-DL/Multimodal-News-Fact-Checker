@@ -1,4 +1,4 @@
-import re
+﻿import re
 from pathlib import Path
 from typing import Collection, Optional
 
@@ -483,3 +483,48 @@ def extract_queries(response: str) -> list:
 
 def extract_reasoning(answer: str) -> str:
     return remove_code_blocks(answer).strip()
+
+class EventMatchPrompt(Prompt):
+    """Asks which retrieved sources concern a different matter than the claim."""
+    template_file_path = "factcheck/prompts/event_match.md"
+    name = "EventMatchPrompt"
+
+    def __init__(self, claim_text: str, sources: list[WebSource], snippet_len: int = 300):
+        self.n_sources = len(sources)
+        lines = []
+        for index, source in enumerate(sources, start=1):
+            snippet = (source.text or "").replace("\n", " ")[:snippet_len]
+            lines.append(f"{index}. {source.title or 'Untitled'}\n   {snippet}")
+        super().__init__({
+            "[CLAIM]": remove_non_symbols(claim_text or ""),
+            "[SOURCES]": "\n".join(lines),
+        })
+        self.retry_instruction = (f"(Answer either `NONE` or a comma-separated list of source numbers "
+                                  f"between 1 and {self.n_sources}. Do not explain.)")
+
+    def extract(self, response: str) -> dict | None:
+        """Parses the answer into ``{"flagged": [...]}``.
+
+        Only a complete ``NONE`` or a bare list of in-range numbers is accepted; anything
+        else - including prose that happens to contain the word "none" - returns None so
+        the caller retries and, if it keeps failing, marks the check as unverified instead
+        of guessing which sources to drop."""
+        if response is None:
+            return None
+        if isinstance(response, dict):
+            return response
+        if isinstance(response, (list, tuple)):
+            response = " ".join(str(part) for part in response)
+        text = str(response).strip().strip("`").strip().rstrip(".").strip()
+        if not text:
+            return None
+        if text.upper() == "NONE":
+            return {"flagged": []}
+        if not re.fullmatch(r"\d+(\s*[,;]\s*\d+)*", text):
+            return None
+        numbers = [int(number) for number in re.findall(r"\d+", text)]
+        if not numbers:
+            return None
+        if any(number < 1 or number > self.n_sources for number in numbers):
+            return None
+        return {"flagged": sorted(set(numbers))}

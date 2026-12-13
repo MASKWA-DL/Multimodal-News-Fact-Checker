@@ -10,6 +10,7 @@ class Tool(ABC):
     """Base class for all tools."""
     name: str
     actions: list[type(Action)]  # (classes of the) available actions this tool offers
+    evidence_checker = None  # optional quality gate, attached by the fact-checker
 
     def __init__(self, llm: Model = None, device: str | torch.device = None):
         self.device = device
@@ -17,8 +18,13 @@ class Tool(ABC):
 
     def perform(self, action: Action, summarize: bool = True, **kwargs) -> Evidence:
         result = self._perform(action)
+        # The gate runs before summarizing so that rejected sources never reach the
+        # summary, the report or the judge.
+        quality = None
+        if self.evidence_checker is not None:
+            quality = self.evidence_checker.check_result(result, kwargs.get("doc"))
         summary = self._summarize(result, **kwargs) if summarize else None
-        return Evidence(result, action, summary=summary)
+        return Evidence(result, action, summary=summary, quality=quality)
 
     def _perform(self, action: Action) -> Result:
         """The actual function executing the action."""

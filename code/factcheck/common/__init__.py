@@ -2,7 +2,7 @@ from .action import Action
 from .claim import Claim
 from .content import Content
 from .embedding import EmbeddingModel
-from .evidence import Evidence
+from .evidence import Evidence, EvidenceQuality
 from .label import Label
 from .logger import logger, Logger
 from .medium import MultimediaSnippet, Medium, Image, Video, Audio

@@ -17,6 +17,7 @@ from factcheck.modules.actor import Actor
 from factcheck.modules.claim_extractor import ClaimExtractor
 from factcheck.modules.doc_summarizer import DocSummarizer
 from factcheck.modules.judge import Judge
+from factcheck.modules.evidence_checker import EvidenceChecker
 from factcheck.modules.planner import Planner
 from factcheck.procedure import get_procedure
 from factcheck.tools import *
@@ -44,6 +45,7 @@ class FactChecker:
                  max_iterations: int = 5,
                  max_result_len: int = None,
                  restrict_results_to_claim_date: bool = True,
+                 check_evidence_quality: bool = True,
                  classes: Sequence[Label] = None,
                  class_definitions: dict[Label, str] = None,
                  extra_prepare_rules: str = None,
@@ -75,6 +77,13 @@ class FactChecker:
 
         if tools is None:
             tools = self._initialize_tools(search_engines)
+
+        # Evidence quality gate: attached to every tool so that sources are filtered
+        # before they are summarized, reported or shown to the judge.
+        self.evidence_checker = EvidenceChecker(llm=self.llm) if check_evidence_quality else None
+        if self.evidence_checker is not None:
+            for tool in tools:
+                tool.evidence_checker = self.evidence_checker
 
         available_actions = get_available_actions(tools, available_actions)
 
@@ -240,6 +249,8 @@ class FactChecker:
 
         stats = {}
         self.actor.reset()  # remove all past search evidences
+        if self.evidence_checker is not None:
+            self.evidence_checker.reset()  # duplicates are tracked per claim
         if self.restrict_results_to_claim_date:
             self.actor.set_search_date_restriction(claim.date)
         if not self.llm:
@@ -254,8 +265,28 @@ class FactChecker:
         # Depending on the specified procedure variant, perform the fact-check
         label, meta = self.procedure.apply_to(doc)
 
-        # Finalize the fact-check
-        doc.add_reasoning("## Final Judgement\n" + self.judge.get_latest_reasoning())
+        judge_reasoning = self.judge.get_latest_reasoning()
+
+        # Sufficiency gate: without evidence that survived the quality check, no
+        # support/refutation can be justified, whatever the judge concluded.
+        if (self.evidence_checker is not None
+                and label in (Label.SUPPORTED, Label.REFUTED)
+                and not doc.has_accepted_evidence()):
+            original_label = label
+            logger.warning("No evidence passed the quality check; the verdict is set to NEI.")
+            doc.add_reasoning("## Evidence Quality\nNo source survived the quality check, "
+                              "so the claim can neither be supported nor refuted.")
+            # Rewrite the final judgement so the text does not contradict the label, and
+            # keep the earlier conclusion clearly marked as overturned.
+            doc.add_reasoning(
+                "## Final Judgement\n"
+                f"The earlier judgement `{original_label.name.lower()}` was overturned: no source survived "
+                "the evidence quality check, so there is no basis for supporting or refuting the claim. "
+                f"The claim is therefore `{Label.NEI.name.lower()}`.")
+            doc.add_reasoning("## Overturned Intermediate Judgement\n" + judge_reasoning)
+            label = Label.NEI
+        else:
+            doc.add_reasoning("## Final Judgement\n" + judge_reasoning)
 
         # Summarize the fact-check and use the summary as justification
         if label == Label.REFUSED_TO_ANSWER:

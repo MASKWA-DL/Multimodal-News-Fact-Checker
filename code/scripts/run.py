@@ -53,14 +53,16 @@ try:
     report, meta = fact_checker.verify_claim(claim)
 
     report.save_to(output_dir)
+
+    stats = meta.get("Statistics", {})
     report.save_result(output_dir, extra={
         "run_id": output_dir.name,
         "sample": SAMPLE,
         "model": MODEL,
         "started_at": run_meta["started_at"],
+        "stats": stats,
     })
 
-    stats = meta.get("Statistics", {})
     with open(output_dir / "stats.json", "w", encoding="utf-8") as f:
         json.dump(stats, f, ensure_ascii=False, indent=2, default=str)
 
