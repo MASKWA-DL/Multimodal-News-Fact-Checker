@@ -1,4 +1,4 @@
-﻿import re
+import re
 from datetime import date
 from typing import Any, Optional
 
@@ -8,6 +8,8 @@ from openai import APIError
 
 from config.globals import api_keys
 from factcheck.common import MultimediaSnippet, Report, Prompt, logger
+from factcheck.common.events import emit
+from factcheck.common.errors import ModelServiceError
 from factcheck.prompts.prompts import SummarizeResultPrompt
 from factcheck.tools.search.duckduckgo import DuckDuckGo
 from factcheck.tools.search.google_vision_api import GoogleVisionAPI
@@ -141,6 +143,8 @@ class Searcher(Tool):
                     continue
             except Exception as e:
                 # One broken tool must not abort the run; record it and try the next one.
+                emit("tool", "search", engine=search_engine.name, query=str(getattr(query, "text", "")),
+                     sources=0, failed=True, reason=type(e).__name__)
                 self.total_searches += 1
                 self.failed_searches += 1
                 self.stats[search_engine.name] = self.stats.get(search_engine.name, 0) + 1
@@ -158,6 +162,10 @@ class Searcher(Tool):
                                f"{search_result.skip_reason}")
             else:
                 self.successful_searches += 1
+            emit("tool", "search", engine=search_engine.name, query=str(getattr(query, "text", "")),
+                 sources=len(getattr(search_result, "sources", []) or []),
+                 failed=bool(getattr(search_result, "failed", False)),
+                 skipped=bool(getattr(search_result, "skip_reason", None)))
 
             # Remove known websites from search result and apply limit
             search_result.sources = self._remove_known_web_sources(search_result.sources)[:query.limit]
@@ -234,8 +242,11 @@ class Searcher(Tool):
     def _summarize(self, result: SearchResult, **kwargs) -> Optional[MultimediaSnippet]:
         doc = kwargs.get("doc")
         if result:
-            for web_source in result.sources:
+            for index, web_source in enumerate(result.sources, 1):
                 self._summarize_single_web_source(web_source, doc)
+                emit("tool", "source", index=index, total=len(result.sources),
+                     url=web_source.url, title=getattr(web_source, "title", ""),
+                     summary=str(web_source.summary) if web_source.is_relevant() else None)
             return self._summarize_summaries(result, doc)
         else:
             return None
@@ -247,6 +258,8 @@ class Searcher(Tool):
             summary = self.llm.generate(prompt, max_attempts=3)
             if not summary:
                 summary = "NONE"
+        except ModelServiceError:
+            raise
         except APIError as e:
             logger.log(orange(f"APIError: {e} - Skipping the summary for {web_source.url}."))
             logger.log(orange(f"Used prompt:\n{str(prompt)}"))

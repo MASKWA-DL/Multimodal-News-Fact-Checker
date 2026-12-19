@@ -12,6 +12,7 @@ import numpy as np
 
 from factcheck.common import logger, Claim, Content, Report, Label, Medium, Action
 from factcheck.common.errors import InputError, VerificationError
+from factcheck.common.events import emit
 from factcheck.common.label import DEFAULT_LABEL_DEFINITIONS, label_zh
 from factcheck.common.modeling import make_model
 from factcheck.modules.actor import Actor
@@ -336,6 +337,8 @@ class FactChecker:
             doc.add_reasoning("## Overturned Intermediate Judgement\n" + judge_reasoning)
         else:
             doc.add_reasoning("## Final Judgement\n" + judge_reasoning)
+        emit("judge", "confirmed", verdict=label.name, previous=original_label.name,
+             explanation=overriding_reason)
         # Summarize the fact-check and use the summary as justification
         if label == Label.REFUSED_TO_ANSWER:
             logger.warning("The model refused to answer.")

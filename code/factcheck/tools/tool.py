@@ -4,6 +4,7 @@ from typing import Any, Optional
 import torch
 
 from factcheck.common import Action, Result, Evidence, MultimediaSnippet, Model
+from factcheck.common.events import emit
 
 
 class Tool(ABC):
@@ -17,13 +18,21 @@ class Tool(ABC):
         self.llm = llm
 
     def perform(self, action: Action, summarize: bool = True, **kwargs) -> Evidence:
+        emit("tool", "start", tool=self.name, action=action.name, detail=str(action))
         result = self._perform(action)
         # The gate runs before summarizing so that rejected sources never reach the
         # summary, the report or the judge.
         quality = None
         if self.evidence_checker is not None:
             quality = self.evidence_checker.check_result(result, kwargs.get("doc"))
+        if summarize and getattr(result, "sources", None):
+            emit("tool", "summarize", action=action.name, sources=len(result.sources))
         summary = self._summarize(result, **kwargs) if summarize else None
+        emit("tool", "end", tool=self.name, action=action.name,
+             summary=str(summary) if summary else None, reason=getattr(result, "skip_reason", None),
+             sources=len(getattr(result, "sources", []) or []),
+             failed=bool(getattr(result, "failed", False)),
+             skipped=bool(getattr(result, "skip_reason", None)))
         return Evidence(result, action, summary=summary, quality=quality)
 
     def _perform(self, action: Action) -> Result:

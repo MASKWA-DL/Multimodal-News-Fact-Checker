@@ -1,4 +1,4 @@
-﻿"""Quality gate applied to retrieved evidence before it is used in a fact-check.
+"""Quality gate applied to retrieved evidence before it is used in a fact-check.
 
 The gate runs *before* a search result is summarized, so sources rejected here never
 reach the summary, the report or the judge. It combines deterministic rules with one
@@ -20,6 +20,8 @@ from difflib import SequenceMatcher
 from urllib.parse import urlparse
 
 from factcheck.common import EvidenceQuality, logger
+from factcheck.common.events import emit
+from factcheck.common.errors import ModelServiceError
 from factcheck.prompts.prompts import EventMatchPrompt
 
 MIN_CONTENT_LENGTH = 40
@@ -149,6 +151,8 @@ class EvidenceChecker:
         prompt = EventMatchPrompt(claim_text, sources)
         try:
             parsed = self.llm.generate(prompt)
+        except ModelServiceError:
+            raise
         except Exception as e:
             return None, f"调用失败：{type(e).__name__}: {e}"
         if parsed is None:
@@ -171,12 +175,15 @@ class EvidenceChecker:
         self.stats["batches"] += 1
         self._batch_no += 1
         batch_no = self._batch_no
+        emit("quality", "start", total=len(sources), batch=batch_no)
 
         if not sources:
             quality.status = STATUS_DOWNGRADED
             quality.reasons.append("本次检索没有返回任何来源")
             quality.source_verdicts = verdicts
             self.stats["downgraded"] += 1
+            emit("quality", "end", kept=0, total=0, accepted=0, batch=batch_no,
+                 status=quality.status, reasons=quality.reasons, entries=[])
             return quality
 
         claim_text = None
@@ -263,6 +270,9 @@ class EvidenceChecker:
 
         if len(result.sources) < len(sources):
             logger.log(f"证据质量：{len(sources) - len(result.sources)}/{len(sources)} 条来源被剔除。")
+        emit("quality", "end", kept=len(result.sources), total=len(sources),
+             status=quality.status, batch=batch_no, entries=[v.to_dict() for v in verdicts],
+             accepted=sum(1 for verdict in verdicts if verdict.status == "accepted"))
         return quality
 
     def summary(self) -> dict:

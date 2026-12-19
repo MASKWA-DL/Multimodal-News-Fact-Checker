@@ -18,3 +18,7 @@ class VerdictParseError(RuntimeError):
 
 class VerificationError(RuntimeError):
     """The fact-check could not be carried out (e.g. every search tool failed)."""
+
+
+class ModelServiceError(VerificationError):
+    """The provider could not serve a request. The message is safe to display."""

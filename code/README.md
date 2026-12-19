@@ -20,13 +20,14 @@
 密钥文件：`config/api_keys.yaml`
 
 ```yaml
-openai_api_key: '<你的模型接口密钥>'     # 走 OpenAI 兼容协议
+deepseek_api_key: '<你的 DeepSeek 开放平台密钥>'
 serper_api_key: '<你的 Google 搜索密钥>'
 ```
 
 说明：
 
-- `openai_api_key` 填的是**OpenAI 兼容接口**的密钥，具体指向哪个服务由环境变量 `OPENAI_BASE_URL` 决定（见下一节）。
+- 网页和命令行样例默认使用 `deepseek-flash`，通过 `https://api.deepseek.com` 接收文本和图片。接口地址不受 `OPENAI_BASE_URL` 影响。
+- 默认关闭深度思考以缩短多轮核验的等待时间。报告中的费用按高峰期未命中缓存的单价估算，实际费用以 DeepSeek 开放平台账单为准。
 - `serper_api_key` 用于网页与图片检索。不填会退回 DuckDuckGo，但该渠道限流严重，实际不可用。
 - 该文件已被 `.gitignore` 排除，**不要提交**。
 
@@ -36,7 +37,6 @@ serper_api_key: '<你的 Google 搜索密钥>'
 cd "E:\云大资料\大三课程材料\网安中训\工程\code"
 
 $env:PYTHONUTF8="1"
-$env:OPENAI_BASE_URL="https://dashscope.aliyuncs.com/compatible-mode/v1"
 $env:HF_ENDPOINT="https://hf-mirror.com"
 $env:NLTK_DATA="$PWD\nltk_data"
 
@@ -48,7 +48,6 @@ $env:NLTK_DATA="$PWD\nltk_data"
 | 环境变量 | 作用 | 是否必需 |
 |---|---|---|
 | `PYTHONUTF8` | 规避中文路径下的编码问题 | 必需 |
-| `OPENAI_BASE_URL` | 指定模型接口地址（OpenAI 兼容） | 必需 |
 | `HF_ENDPOINT` | 模型下载镜像 | 可选，仅地理定位组件需要 |
 | `NLTK_DATA` | 语料缓存目录 | 可选，仅部分评估脚本需要 |
 
@@ -165,7 +164,7 @@ base_url: "https://raw.githubusercontent.com/<用户名>/<仓库>/main/images/"
 ```python
 output_dir = make_run_dir()          # 每次运行一个独立目录
 
-fact_checker = FactChecker(llm="qwen3_vl_plus")
+fact_checker = FactChecker(llm="deepseek")
 claim = ["The image",
          Image("in/example/sahara.webp"),
          "shows the Sahara in 2023 covered with snow!"]
@@ -213,13 +212,35 @@ python -m venv venv
 
 数据准备与评测不在本说明范围内。
 
-## 八·补充、前端界面（阶段 4，规划中，尚未实现）
+## 八·补充、前端界面（阶段 4，第一版）
 
-阶段 4 将提供一个本机网页界面：上传图片并填写主张文本后，可以在页面上看到核验的**实时过程**（当前由哪个智能体执行、调用哪个工具）和**过程日志**，结束后查看或下载报告。
+本机网页界面：上传图片并填写主张文本，页面实时显示核验过程，结束后可查看和下载报告。
 
-- 启动命令、访问地址与页面说明将在实现后补充到本节
-- 前端只增加入口与展示，不改变现有核验逻辑；命令行用法继续可用
-- 完整流程保留，不跳过反向图片检索
+启动（Windows PowerShell）：
+
+```powershell
+cd "E:\云大资料\大三课程材料\网安中训\工程\code"
+$env:PYTHONUTF8="1"
+$env:NLTK_DATA="$PWD\nltk_data"
+.\venv\Scripts\python.exe -m webapp.server
+```
+
+然后在浏览器打开 `http://127.0.0.1:8765`。
+
+| 页面元素 | 说明 |
+|---|---|
+| 输入区 | 选择图片、填写主张，点击“开始核验” |
+| 过程图 | Planner → Actor → 质量关口 → Judge → DocSummarizer，当前活跃的节点发光；下方工具条显示网页搜索 / 图片搜索 / 反向图片检索 / 地理定位 / 证据冲突检查 |
+| 实时日志 | 流式显示本次运行的 `log.txt` |
+| 结果区 | 结论（中英文）、采纳/剔除的证据及理由、未解决的问题，以及 report.md / report.pdf / result.json / 日志的下载链接 |
+| 历史记录 | 列出 `out/fact-check/` 下的历史运行，可点开回看 |
+
+说明与限制：
+
+- 同一时间只跑一条核验任务（并发会互相影响缓存）；每次约 1—4 分钟，有模型与搜索费用。
+- 上传的图片若要使用反向图片检索，必须已在 `config/image_host.yaml` 指向的图片仓库中有同名文件；否则按原有逻辑跳过并在事件与日志中说明原因。
+- 端口可用环境变量 `FACTCHECK_WEB_PORT` 修改（默认 8765）。
+- 前端只增加入口与展示，不改变核验逻辑；命令行用法继续可用。运行时的结构化事件写入该次运行的 `events.jsonl`，未设置 `FACTCHECK_EVENT_LOG` 时为空操作，不影响命令行运行与离线测试。
 
 ## 九、注意事项
 

@@ -2,6 +2,7 @@ from datetime import date
 from typing import Optional
 
 from factcheck.common import Action, Report, Evidence
+from factcheck.common.events import emit
 from factcheck.tools import Tool, Searcher
 
 
@@ -16,7 +17,9 @@ class Actor:
         all_evidence = []
         for action in actions:
             assert isinstance(action, Action)
+            emit("actor", "start", action=str(action))
             all_evidence.append(self._perform_single(action, doc, summarize=summarize))
+            emit("actor", "end", action=str(action))
         return all_evidence
 
     def _perform_single(self, action: Action, doc: Report = None, summarize: bool = True) -> Evidence:

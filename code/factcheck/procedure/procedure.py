@@ -43,3 +43,4 @@ class Procedure(ABC):
         prompt = DevelopPrompt(doc)
         response = self.llm.generate(prompt)
         doc.add_reasoning("## Elaboration\n" + response)
+        return response

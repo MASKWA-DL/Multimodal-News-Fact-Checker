@@ -1,4 +1,4 @@
-﻿"""Detects contradictions between accepted sources before a definite verdict.
+"""Detects contradictions between accepted sources before a definite verdict.
 
 The check runs over individual sources (not merged per-search summaries), so two
 contradicting reports returned by the same search are still compared. A conflict needs
@@ -6,6 +6,8 @@ at least two distinct, in-range source numbers; anything else is recorded as an
 unfinished check rather than silently treated as "no conflict".
 """
 from factcheck.common import logger
+from factcheck.common.events import emit
+from factcheck.common.errors import ModelServiceError
 from factcheck.prompts.prompts import ConflictPrompt
 from factcheck.utils.parsing import strip_media_refs
 
@@ -51,33 +53,40 @@ class ConflictChecker:
         self.last_error = None
         entries = self._accepted_sources(doc)
         if len(entries) < 2 or self.llm is None:
+            emit("conflict", "skip", sources=len(entries),
+                 reason="可比对的来源不足两条" if len(entries) < 2 else "未配置冲突检查模型")
+            return []
+        emit("conflict", "start", sources=len(entries), entries=entries)
+
+        def incomplete(reason):
+            self.last_error = reason
+            emit("conflict", "error", reason=reason)
             return []
 
         prompt = ConflictPrompt(claim_text or str(doc.claim), [entry["text"] for entry in entries])
         try:
             parsed = self.llm.generate(prompt)
+        except ModelServiceError:
+            raise
         except Exception as e:
-            self.last_error = f"调用失败：{type(e).__name__}: {e}"
             logger.warning(f"Conflict check failed: {e}")
-            return []
+            return incomplete(f"调用失败：{type(e).__name__}: {e}")
 
         if parsed is None:
-            self.last_error = "模型没有返回可用回答"
-            return []
+            return incomplete("模型没有返回可用回答")
         data = parsed if isinstance(parsed, dict) else prompt.extract(parsed)
         if data is None:
-            self.last_error = "回答不符合格式（未给出编号或 NONE）"
-            return []
+            return incomplete("回答不符合格式（未给出编号或 NONE）")
 
         indices = data.get("conflicts", [])
         if not indices:
             # A valid NONE: the check ran and found no conflict.
             self.checked += 1
+            emit("conflict", "end", conflicts=0)
             return []
         # Two distinct sources are required; a single number cannot be a conflict.
         if len(indices) < 2:
-            self.last_error = "只标出一个来源，不足以构成冲突"
-            return []
+            return incomplete("只标出一个来源，不足以构成冲突")
 
         self.checked += 1
         self.found += 1
@@ -91,6 +100,7 @@ class ConflictChecker:
                 "excerpt": entry["text"][:200],
             })
         logger.warning(f"Evidence conflict detected between {len(conflicts)} sources.")
+        emit("conflict", "end", conflicts=len(conflicts), indices=indices)
         return conflicts
 
     def get_stats(self) -> dict:

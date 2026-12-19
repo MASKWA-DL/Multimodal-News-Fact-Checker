@@ -5,7 +5,6 @@ from typing import Callable
 import numpy as np
 import openai
 import pandas as pd
-import requests
 import tiktoken
 import torch
 from openai import OpenAI
@@ -14,6 +13,7 @@ from transformers import pipeline, AutoProcessor, StoppingCriteria, StoppingCrit
 
 from config.globals import api_keys
 from factcheck.common import logger
+from factcheck.common.errors import ModelServiceError
 from factcheck.common.medium import Image
 from factcheck.common.prompt import Prompt
 from factcheck.utils.console import bold
@@ -97,53 +97,19 @@ class OpenAIAPI:
         return completion.choices[0].message.content
 
 
-class DeepSeekAPI:
+class DeepSeekAPI(OpenAIAPI):
+    """Use the shared image formatter, with a dedicated key and fixed official endpoint."""
+
     def __init__(self, model: str):
         self.model = model
-        if not api_keys["deepseek_api_key"]:
-            raise ValueError("No DeepSeek API key provided. Add it to config/api_keys.yaml")
-        self.key = api_keys["deepseek_api_key"]
+        key = api_keys.get("deepseek_api_key")
+        if not key:
+            raise ModelServiceError("请在 config/api_keys.yaml 中配置 deepseek_api_key。")
+        self.client = OpenAI(api_key=key, base_url="https://api.deepseek.com", timeout=120.0)
 
     def __call__(self, prompt: Prompt, system_prompt: str, **kwargs):
-        if prompt.has_videos():
-            raise ValueError(f"{self.model} does not support videos.")
-
-        if prompt.has_audios():
-            raise ValueError(f"{self.model} does not support audios.")
-
-        return self.completion(prompt, system_prompt, **kwargs)
-
-    def completion(self, prompt: Prompt, system_prompt: str, **kwargs):
-        url = "https://api.deepseek.com/chat/completions"
-        messages = []
-        if system_prompt:
-            messages.append(dict(
-                content=system_prompt,
-                role="system",
-            ))
-        for block in prompt.to_interleaved():
-            if isinstance(block, str):
-                message = dict(
-                    content=block,
-                    role="user",
-                )
-            else:
-                messages = ...
-                raise NotImplementedError
-            messages.append(message)
-        headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
-        body = dict(
-            model=self.model,
-            messages=messages,
-            **kwargs,
-        )
-        response = requests.post(url, body, headers=headers)
-
-        if response.status_code != 200:
-            raise RuntimeError("Requesting the DeepSeek API failed: " + response.text)
-
-        completion = response.json()["object"]
-        return completion
+        return super().__call__(prompt, system_prompt,
+                                extra_body={"thinking": {"type": "disabled"}}, **kwargs)
 
 
 class Model(ABC):
@@ -314,14 +280,26 @@ class GPTModel(Model):
                 top_p=top_p,
                 system_prompt=system_prompt,
             )
-        except openai.RateLimitError as e:
-            logger.critical(f"OpenAI rate limit hit!")
-            logger.critical(repr(e))
-            quit()
-        except Exception as e:
-            logger.warning("Error while calling the LLM! Continuing with empty response.\n" + str(e))
-            logger.warning("Prompt used:\n" + str(prompt))
-        return ""
+        except openai.APIError as exc:
+            # A rejected request has no answer to parse or reformat. Do not log
+            # the provider's raw message, which can include account details.
+            status = getattr(exc, "status_code", None)
+            if status == 402 and isinstance(self.api, DeepSeekAPI):
+                reason = "DeepSeek 余额不足，请检查开放平台账户余额。"
+            elif "overdue-payment" in str(exc).lower():
+                reason = "阿里云百炼拒绝调用，错误指向账号欠费。请检查费用中心，恢复模型服务后重新核验。"
+            elif status in (401, 403):
+                reason = "认证或授权失败，请检查模型密钥及服务权限。"
+            elif status == 429:
+                reason = "请求受限，请检查可用额度或稍后重试。"
+            elif isinstance(exc, openai.APIConnectionError):
+                reason = "连接失败，请检查网络和模型服务地址。"
+            else:
+                reason = "请求失败，请检查模型配置及服务状态。"
+            code = f"（HTTP {status}）" if status else ""
+            message = f"模型服务{code} · {reason}"
+            logger.error(message)
+            raise ModelServiceError(message) from exc
 
     def count_tokens(self, prompt: Prompt | str) -> int:
         n_text_tokens = len(self.encoding.encode(str(prompt)))
@@ -337,27 +315,12 @@ class GPTModel(Model):
         return 85 + 170 * n_tiles
 
 
-class DeepSeekModel(Model):
-    open_source = True
-    encoding = tiktoken.get_encoding("cl100k_base")
-    accepts_images = True
+class DeepSeekModel(GPTModel):
+    accepts_videos = False
+    accepts_audio = False
 
-    def load(self, model_name: str) -> Pipeline | DeepSeekAPI:
+    def load(self, model_name: str) -> DeepSeekAPI:
         return DeepSeekAPI(model=model_name)
-
-    def _generate(self, prompt: Prompt, temperature: float, top_p: float, top_k: int,
-                  system_prompt: Prompt = None) -> str:
-        try:
-            return self.api(
-                prompt,
-                temperature=temperature,
-                top_p=top_p,
-                system_prompt=system_prompt,
-            )
-        except Exception as e:
-            logger.warning("Error while calling the LLM! Continuing with empty response.\n" + str(e))
-            logger.warning("Prompt used:\n" + str(prompt))
-        return ""
 
 
 class HuggingFaceModel(Model, ABC):

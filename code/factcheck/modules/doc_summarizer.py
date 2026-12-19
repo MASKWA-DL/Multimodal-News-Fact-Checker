@@ -1,5 +1,6 @@
 from factcheck.common.report import Report
 from factcheck.common.modeling import Model
+from factcheck.common.events import emit
 from factcheck.prompts.prompts import SummarizeDocPrompt
 
 
@@ -11,6 +12,8 @@ class DocSummarizer:
         self.llm = llm
 
     def summarize(self, doc: Report) -> str:
+        emit("summarizer", "start", detail="生成总结")
         summarize_doc_prompt = SummarizeDocPrompt(doc)
         summary = self.llm.generate(summarize_doc_prompt)
+        emit("summarizer", "end", summary=summary)
         return summary

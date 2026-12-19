@@ -16,7 +16,7 @@ from factcheck.utils.run_dir import make_run_dir
 
 # Overridable so the error handling can be exercised with an invalid sample.
 SAMPLE = os.environ.get("FACTCHECK_SAMPLE", "in/example/sahara.webp")
-MODEL = "qwen3_vl_plus"
+MODEL = "deepseek"
 CLAIM_TEXT = "shows the Sahara in 2023 covered with snow!"
 
 output_dir = make_run_dir()
