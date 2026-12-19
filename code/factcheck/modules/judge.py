@@ -30,6 +30,7 @@ class Judge:
         self.extra_rules = extra_rules
         self.max_retries = 5
         self.latest_reasoning = None
+        self.latest_feedback = {}
 
     def judge(self, doc: Report, is_final: bool = True) -> Label:
         classes = self.classes.copy()
@@ -59,6 +60,7 @@ class Judge:
                 "The model did not return one of the allowed verdicts in a parsable form.")
 
         self.latest_reasoning = response.get("response", "")
+        self.latest_feedback = response.get("feedback") or {}
         return response["verdict"]
 
     def get_latest_reasoning(self) -> str:

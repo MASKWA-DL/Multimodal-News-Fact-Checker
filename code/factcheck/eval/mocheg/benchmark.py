@@ -7,7 +7,7 @@ from config.globals import data_root_dir, random_seed
 from factcheck.common import Label, Content
 from factcheck.common.medium import Image
 from factcheck.eval.benchmark import Benchmark
-from factcheck.tools import WebSearch, ImageSearch, ReverseSearch, Geolocate
+from factcheck.tools import WebSearch, ImageSearch, ReverseSearch
 
 class MOCHEG(Benchmark):
     shorthand = "mocheg"
@@ -32,7 +32,7 @@ class MOCHEG(Benchmark):
     for the Claim does NOT prove that the Claim is refuted. Instead, the Claim is simply unsupported--which is a case of 
     'not enough information'."""
 
-    available_actions = [WebSearch, ImageSearch, ReverseSearch, Geolocate]
+    available_actions = [WebSearch, ImageSearch, ReverseSearch]
 
     def __init__(self, variant="val"):
         super().__init__(f"MOCHEG ({variant})", variant)

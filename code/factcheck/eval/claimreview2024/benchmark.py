@@ -10,7 +10,7 @@ from config.globals import data_root_dir, api_keys
 from factcheck.common import Label, Content
 from factcheck.common.medium import Image
 from factcheck.eval.benchmark import Benchmark
-from factcheck.tools import WebSearch, ImageSearch, ReverseSearch, Geolocate
+from factcheck.tools import WebSearch, ImageSearch, ReverseSearch
 
 
 class ClaimReview2024(Benchmark):
@@ -32,9 +32,7 @@ class ClaimReview2024(Benchmark):
         Label.NEI: "The claim does not have enough information to be verified.",
     }
 
-    extra_plan_rules = """Always suggest the use of geolocation!"""
-
-    available_actions = [WebSearch, Geolocate, ImageSearch, ReverseSearch]
+    available_actions = [WebSearch, ImageSearch, ReverseSearch]
 
     def __init__(self, variant="dev", json_file="data.json"):
         super().__init__(f"ClaimReview2024+ Benchmark ({variant})", variant)

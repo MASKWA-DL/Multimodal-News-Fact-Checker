@@ -96,7 +96,8 @@ class Report:
         self.record = []
         # Runtime state, reported separately from the fact verdict (规约 FC-16).
         self.run_status = "completed"
-        self.conflicts = []      # contradictory evidence found after the fact-check
+        self.rounds = []         # per-round decisions, including earlier conflicts
+        self.conflicts = []      # only conflicts still open at the latest decision
         self.conflict_check_error = None  # why the conflict check could not finish
         self.tool_failures = 0   # search calls that errored during this claim
         # Stable across runs, unlike the run id which is derived from the start time.
@@ -158,6 +159,7 @@ class Report:
             "justification": self.justification,
             "open_issues": self.get_open_issues(),
             "conflicts": self.conflicts,
+            "rounds": self.rounds,
             "conflict_check_error": self.conflict_check_error,
             "tool_failures": self.tool_failures,
             "actions": [str(action) for action in self.get_all_actions()],
@@ -218,14 +220,15 @@ class Report:
         if counts.get("excluded"):
             issues.append(f"{counts['excluded']} 条来源被剔除，原因见报告的来源明细")
         if self.conflicts:
-            issues.append(f"有 {len(self.conflicts)} 条已采纳证据与另一条证据互相矛盾，无法消解")
-        elif self.conflict_check_error:
+            issues.append(f"有 {len(self.conflicts)} 条已采纳证据存在尚未解决的关键冲突")
+        if self.conflict_check_error:
             issues.append(f"证据冲突检查未完成（{self.conflict_check_error}），可能仍有未发现的冲突")
         if self.tool_failures:
             issues.append(f"本次有 {self.tool_failures} 次检索调用失败")
         if quality.get("batches") and not counts.get("accepted"):
             issues.append("没有任何来源通过证据质量检查")
         return issues
+
     def has_accepted_evidence(self) -> bool:
         """True if at least one usable source survived the quality gate.
 
@@ -320,6 +323,22 @@ class Report:
         if self.record:
             doc_str += "\n\n" + "\n\n".join([str(block) for block in self.record])
         if self.verdict:
+            for decision in self.rounds:
+                if decision["resolved"]:
+                    doc_str += f"\n\n## 第 {decision['iteration']} 轮回查\n结合新增来源比对后，原冲突已消解。"
+                feedback = decision["feedback"]
+                if feedback:
+                    doc_str += (f"\n\n## 第 {decision['iteration']} 轮裁决反馈"
+                                f"\n- 证据缺口 · {feedback['gap']}"
+                                f"\n- 补查方向 · {feedback['next_search']}")
+                    for item in decision["conflicts"]:
+                        doc_str += f"\n- 当轮争议来源 · {item['url']} — {item['excerpt']}"
+                    if decision["repeat"]:
+                        doc_str += "\n- 已返回规划，保留本轮记录"
+                    elif decision["stop_reason"] == "limit":
+                        doc_str += "\n- 已达到轮次上限，停止回查"
+                    else:
+                        doc_str += "\n- 未规划出新动作，停止回查"
             doc_str += f"\n\n### Verdict: {self.verdict.name}（{label_zh(self.verdict)}）"
         if self.justification:
             doc_str += f"\n\n### Justification\n{self.justification}"

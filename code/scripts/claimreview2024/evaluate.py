@@ -17,7 +17,6 @@ if __name__ == '__main__':  # evaluation uses multiprocessing
                 ),
                 limit_per_search=3
             ),
-            geolocator=dict()
         ),
         fact_checker_kwargs=dict(
             procedure_variant="summary/dynamic",
@@ -33,8 +32,7 @@ if __name__ == '__main__':  # evaluation uses multiprocessing
         benchmark_kwargs=dict(variant="dev"),
         allowed_actions=["web_search",
                          "image_search",
-                         "reverse_search",
-                         "geolocate"],
+                         "reverse_search"],
         n_samples=None,
         sample_ids=None, # list of integers
         random_sampling=False,

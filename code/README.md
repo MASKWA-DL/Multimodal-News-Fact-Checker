@@ -37,7 +37,6 @@ serper_api_key: '<你的 Google 搜索密钥>'
 cd "E:\云大资料\大三课程材料\网安中训\工程\code"
 
 $env:PYTHONUTF8="1"
-$env:HF_ENDPOINT="https://hf-mirror.com"
 $env:NLTK_DATA="$PWD\nltk_data"
 
 .\venv\Scripts\python.exe -m scripts.run
@@ -48,7 +47,6 @@ $env:NLTK_DATA="$PWD\nltk_data"
 | 环境变量 | 作用 | 是否必需 |
 |---|---|---|
 | `PYTHONUTF8` | 规避中文路径下的编码问题 | 必需 |
-| `HF_ENDPOINT` | 模型下载镜像 | 可选，仅地理定位组件需要 |
 | `NLTK_DATA` | 语料缓存目录 | 可选，仅部分评估脚本需要 |
 
 跑一次约 5 轮迭代、38 次模型调用、10 次检索，耗时 7～8 分钟。
@@ -182,7 +180,6 @@ report.save_to(output_dir)
 | 现象 | 原因与处理 |
 |---|---|
 | `Firecrawl is not running! Falling back to Beautiful Soup` | 网页抓取服务未启动，自动降级为直连解析。**属正常降级**，不影响运行，部分站点可能抓不到正文。 |
-| `Geolocator could not be loaded and will be skipped` | 地理定位组件需要下载模型权重，当前网络拿不到，已自动跳过。不影响其余流程。 |
 | `No Serper API key provided. Falling back to DuckDuckGo` | 未配置搜索密钥。DuckDuckGo 会返回 202 限流，实际检索不到结果。 |
 | `Unable to reach Serper API: Connection timed out` | 搜索接口网络抖动，程序会自动重试。 |
 | 报编码错误 / 中文路径相关异常 | 确认已设置 `PYTHONUTF8=1`。 |
@@ -230,7 +227,7 @@ $env:NLTK_DATA="$PWD\nltk_data"
 | 页面元素 | 说明 |
 |---|---|
 | 输入区 | 选择图片、填写主张，点击“开始核验” |
-| 过程图 | Planner → Actor → 质量关口 → Judge → DocSummarizer，当前活跃的节点发光；下方工具条显示网页搜索 / 图片搜索 / 反向图片检索 / 地理定位 / 证据冲突检查 |
+| 过程图 | 规划 → 检索与质检 → 归纳 → 冲突检查 → 裁决。若冲突未解或证据不足，裁决反馈引导下一轮规划。结束后生成报告。工具条显示网页搜索、图片搜索和反向图片检索 |
 | 实时日志 | 流式显示本次运行的 `log.txt` |
 | 结果区 | 结论（中英文）、采纳/剔除的证据及理由、未解决的问题，以及 report.md / report.pdf / result.json / 日志的下载链接 |
 | 历史记录 | 列出 `out/fact-check/` 下的历史运行，可点开回看 |

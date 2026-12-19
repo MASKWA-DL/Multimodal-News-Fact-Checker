@@ -66,13 +66,13 @@ class Planner:
             reasoning = response["reasoning"]
 
             # Filter out actions that have been performed before
-            actions = [action for action in actions if action not in performed_actions]
+            actions = [action for action in actions if type(action) in new_valid_actions
+                       and action not in performed_actions]
 
             if len(actions) > 0:
                 return actions, reasoning
             else:
-                performed_actions_str = ", ".join(str(obj) for obj in performed_actions)
-                logger.warning(f'No new actions were found in this response:\n{response["response"]} and performed actions: {performed_actions_str}')
+                logger.warning("No new valid actions were found in the plan.")
                 return [], ""
 
 

@@ -12,7 +12,7 @@ Against this background, the project aims to build a Multimodal News Fact-Checki
 
 # System Framework
 
-The first version is organised as a modular, iterative pipeline. Rather than judging a claim in a single pass, the system alternates between *gathering* and *re-assessing*: each round it plans what information is still missing, retrieves that information, reasons over what is now known, and decides whether a verdict can already be justified. Everything learned along the way is accumulated in one persistent verification document, so any conclusion can later be traced back to the evidence it was based on.
+Each round starts with a plan based on the claim, earlier evidence and the latest judgment. The system checks accepted sources for conflicts **before** judging the claim. An unresolved conflict or an evidence gap sends a specific question, disputed sources and a suggested search back to the planner. The [implementation guide](架构与流程实现.md) documents the default workflow and its stopping rules.
 
 ## Architecture at a glance
 
@@ -25,27 +25,32 @@ The first version is organised as a modular, iterative pipeline. Rather than jud
 | Orchestrator | Wires all components together and exposes the entry points | `fact_checker.py` |
 | Planner | Decides which actions the next round should perform, and why | `planner.py` |
 | Executor | Routes actions to the matching tools, then collects results and summaries | `actor.py`, `tool.py` |
-| Developer | Reasons over the current state and identifies what is still missing | `procedure.py` |
-| Judge | Turns the verification document into a single verdict label | `judge.py` |
+| Evidence checker | Screens individual sources before summarization | `evidence_checker.py` |
+| Developer | Synthesizes the current round's findings | `procedure.py` |
+| Conflict checker | Compares accepted sources and rechecks disputed facts against new material | `conflict_checker.py` |
+| Judge | Assesses accumulated evidence and identifies missing facts and search targets | `judge.py`, `dynamic.py` |
 | Justifier | Condenses the whole document into a human-readable justification | `doc_summarizer.py` |
 | Verification document | Persistent record held across rounds: claim, actions, evidence, reasoning, verdict, justification | `report.py` |
 
 ## The iterative loop
 
 ```text
-verdict = "not enough information"
-round   = 0
-while verdict == "not enough information" and round < max_rounds:
-    round += 1
-    actions, reasoning = Planner(doc)           # what is still missing?
+for round in 1..max_rounds:
+    actions = Planner(doc, previous_feedback)
     if actions:
-        doc.add_actions(actions)
-        evidence = Executor(actions, doc)       # retrieve, then summarize
-        doc.add_evidence(evidence)
-        Developer(doc)                          # what does this tell us?
-    verdict = Judge(doc, final=(round == max_rounds or not actions))
+        for action in actions:
+            retrieve, screen and summarize the results
+        add evidence and synthesize this round once
+    conflicts = ConflictChecker(doc)
+    verdict, feedback = Judge(doc, conflicts)
+    if conflicts remain or no evidence passed screening:
+        verdict = "not enough information"
+    record verdict, feedback and unresolved conflicts
+    if verdict is definite or no new actions were planned:
+        break
 
-Justifier(doc) → Verification Report
+If all searches failed and no usable evidence exists, report an execution failure.
+Otherwise, justify the verdict and publish the report.
 ```
 
 Two properties matter when planning further work:

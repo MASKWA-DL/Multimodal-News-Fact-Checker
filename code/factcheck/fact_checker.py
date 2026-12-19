@@ -21,7 +21,6 @@ from factcheck.modules.doc_summarizer import DocSummarizer
 from factcheck.modules.judge import Judge
 from factcheck.modules.conflict_checker import ConflictChecker
 from factcheck.modules.evidence_checker import EvidenceChecker
-from factcheck.common.errors import VerificationError
 from factcheck.modules.planner import Planner
 from factcheck.procedure import get_procedure
 from factcheck.tools import *
@@ -115,22 +114,12 @@ class FactChecker:
                                        actor=self.actor,
                                        judge=self.judge,
                                        planner=self.planner,
+                                       conflict_checker=self.conflict_checker,
                                        max_iterations=self.max_iterations)
 
     def _initialize_tools(self, search_engines: dict[str, dict]) -> list[Tool]:
         """Loads a default collection of tools."""
-        tools = [
-            Searcher(search_engines, max_result_len=self.max_result_len, llm=self.llm),
-            # CredibilityChecker(),
-            # ManipulationDetector(),
-        ]
-
-        try:
-            tools.append(Geolocator(top_k=10))
-        except Exception as e:
-            logger.warning(f"Geolocator could not be loaded and will be skipped: {e}")
-
-        return tools
+        return [Searcher(search_engines, max_result_len=self.max_result_len, llm=self.llm)]
 
     @staticmethod
     def _validate_claim(claim: Claim) -> None:
@@ -298,10 +287,10 @@ class FactChecker:
 
         # Sufficiency gate: without evidence that survived the quality check, no
         # support/refutation can be justified, whatever the judge concluded.
-        original_label = label
+        original_label = Label[doc.rounds[-1]["initial_verdict"]] if doc.rounds else label
         overriding_reason = None
         if (self.evidence_checker is not None
-                and label in (Label.SUPPORTED, Label.REFUTED, Label.MISCAPTIONED)
+                and original_label in (Label.SUPPORTED, Label.REFUTED, Label.MISCAPTIONED)
                 and not doc.has_accepted_evidence()):
             logger.warning("No evidence passed the quality check; the verdict is set to NEI.")
             doc.add_reasoning("## Evidence Quality\nNo source survived the quality check, "
@@ -310,12 +299,14 @@ class FactChecker:
                                  "basis for supporting or refuting the claim")
             label = Label.NEI
 
-        # Unresolvable contradictions between accepted sources block a definite verdict.
+        # DynamicSummary has already checked these exact sources before judging.
+        # Other procedures still need their one final check.
         conflict_checker = getattr(self, "conflict_checker", None)
         if conflict_checker is not None:
-            conflicts = conflict_checker.find_conflicts(doc, str(claim.text))
-            doc.conflicts = conflicts
-            doc.conflict_check_error = getattr(conflict_checker, "last_error", None)
+            if not doc.rounds:
+                doc.conflicts = conflict_checker.find_conflicts(doc, str(claim.text))
+                doc.conflict_check_error = conflict_checker.last_error
+            conflicts = doc.conflicts
             if conflicts:
                 conflict_lines = "\n".join(
                     "- {} ({}): {}".format(item["action"], item["url"], item["excerpt"][:120])
@@ -323,7 +314,7 @@ class FactChecker:
                 doc.add_reasoning(
                     "## Evidence Conflict\nThe accepted evidence contradicts itself on the key fact:\n"
                     + conflict_lines)
-                if label != Label.NEI:
+                if original_label != Label.NEI:
                     overriding_reason = ("the accepted sources contradict each other on the key fact "
                                          "and the conflict could not be resolved")
                     label = Label.NEI

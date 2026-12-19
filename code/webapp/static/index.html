@@ -124,7 +124,6 @@ h3{font-size:20px;margin:12px 0 6px}
 }
 @container(max-width:680px){
   #row{height:clamp(630px,165cqw,770px);--size:clamp(78px,24.5cqw,117px)}
-  #loopLabel br{display:block}
   .node .caption{font-size:13px;padding-inline:3px}
   .node .act{font-size:11px;white-space:nowrap}
   .node .act:not(:empty){white-space:normal;width:25cqw}
@@ -339,7 +338,6 @@ td:nth-child(2){width:40%}
   <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.2q-2 1-2 2.3m0 3v.3"/></symbol>
   <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
-  <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
   <linearGradient id="ceramic" x2=".35" y2="1"><stop stop-color="#f1f8ff"/><stop offset=".35" stop-color="white"/><stop offset=".8" stop-color="#d3e3ff"/><stop offset="1" stop-color="#94afdb"/></linearGradient>
   <linearGradient id="face" x2=".3" y2="1"><stop stop-color="#617da7"/><stop offset=".45" stop-color="#203464"/><stop offset="1" stop-color="#101e46"/></linearGradient>
   <linearGradient id="mint" x2=".7" y2="1"><stop stop-color="#71ffe1"/><stop offset="1" stop-color="#00a08e"/></linearGradient>
@@ -473,8 +471,8 @@ td:nth-child(2){width:40%}
           </defs>
           <g id="routes"></g>
         </svg>
-        <div id="loopU" class="path"><span id="loopLabel">证据不足，<br>进入下一轮</span></div>
-        <div id="toConflict" class="path"><span>结束迭代</span></div>
+        <div id="loopU" class="path"><span id="loopLabel">冲突或证据不足时回查</span></div>
+        <div id="toJudge" class="path"><span>本轮裁决</span></div>
       </div>
     </div>
     <section id="agentInfo" aria-labelledby="agentTitle" hidden>
@@ -500,7 +498,6 @@ td:nth-child(2){width:40%}
       <span class="chip" data-tool="web_search"><svg class="icon" aria-hidden="true"><use href="#globe"/></svg> 网页搜索</span>
       <span class="chip" data-tool="image_search"><svg class="icon" aria-hidden="true"><use href="#photo"/></svg> 图片搜索</span>
       <span class="chip" data-tool="reverse_search"><svg class="icon" aria-hidden="true"><use href="#search"/></svg> 反向图片检索</span>
-      <span class="chip" data-tool="geolocate"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg> 地理定位</span>
       <button id="replay" hidden title="按记录顺序加速回放，不会调用模型或检索接口">回放核验流程</button>
     </div>
   </section>
@@ -523,12 +520,12 @@ td:nth-child(2){width:40%}
 </dialog>
 <script>
 const AGENTS = [
-  ['planner','任务规划','拆解核验问题','分析新闻中的时间、地点和事件，规划下一步需要检索的内容。'],
-  ['actor','证据检索','搜索图文来源','根据规划调用网页搜索、图片搜索、反向图片检索或地理定位工具。'],
+  ['planner','任务规划','拆解核验问题','结合新闻主张、已有证据和上一轮的裁决反馈，针对缺口或争议规划新的检索动作。'],
+  ['actor','证据检索','搜索图文来源','根据规划调用网页搜索、图片搜索或反向图片检索。'],
   ['quality','证据质检','筛选可靠证据','检查来源质量、相关性和独立性，标记需要降级或排除的证据。'],
   ['review','证据归纳','梳理本轮发现','归纳本轮检索得到的证据和推理，更新核验记录，供下一步判定使用。'],
-  ['judge','事实判定','评估证据支持度','判断证据能否支持或反驳主张。证据不足且本轮有检索行动、仍有剩余轮次时，返回规划阶段。达到轮次上限或没有新行动时，结束迭代。'],
-  ['conflict','冲突检查','比对矛盾信息','检查证据之间的矛盾，记录尚未解决的问题。'],
+  ['conflict','冲突检查','比对矛盾信息','每轮裁决前比对已采纳来源。优先复查争议双方和新增材料，未解决的冲突会交给裁决节点。'],
+  ['judge','事实判定','评估证据支持度','结合累计证据和本轮冲突检查结果裁决。若有冲突或证据不足，反馈待查事实和检索建议。无新动作或达到轮次上限时停止回查。'],
   ['summarizer','报告生成','汇总结论与依据','整理最终结论、判定理由和证据来源，生成可查阅的核验报告。']
 ];
 // Each chassis has the same rack geometry. The lid carries the agent's symbol.
@@ -765,27 +762,27 @@ AGENTS.forEach(([id,name,label],i)=>{
 // The two branches share the verdict node. Labels stay in screen space.
 const wideView = {
   width:1200,height:588,
-  points:{planner:[136,293],actor:[305,465],quality:[542,416],review:[777,367],judge:[607,191],conflict:[921,116],summarizer:[1081,292]},
+  points:{planner:[136,293],actor:[305,465],quality:[542,416],review:[777,367],conflict:[607,191],judge:[921,116],summarizer:[1081,292]},
   edges:[
     ['actor','M209 238 L248 277 Q259 288 248 300 L217 326 Q207 336 217 346 L232 361'],
     ['quality','M378 367 468 348'],
     ['review','M615 318 704 299'],
-    ['judge','M705 266 L688 249 Q677 238 688 227 L714 202 Q724 192 714 182 L685 153'],
-    ['planner','M529 126 214 194','loopU',[368,122]],
-    ['conflict','M684 94 844 55','toConflict',[759,46]],
+    ['conflict','M705 266 L688 249 Q677 238 688 227 L714 202 Q724 192 714 182 L685 153'],
+    ['planner','M846 1 L764 -22 Q745 -28 720 -22 L212 174','loopU',[409,45]],
+    ['judge','M684 94 844 55','toJudge',[759,46]],
     ['summarizer','M995 65 L1028 98 Q1039 109 1028 121 L996 151 Q986 161 996 171 L1009 184']
   ]
 };
 const compactView = {
   width:390, height:650,
-  points:{planner:[64,143],actor:[89,335],quality:[202,307],review:[314,279],judge:[287,87],conflict:[278,481],summarizer:[97,539]},
+  points:{planner:[64,143],actor:[89,335],quality:[202,307],review:[314,279],conflict:[287,87],judge:[278,481],summarizer:[97,539]},
   edges:[
     ['actor','M109 105 Q129 110 131 132 L139 206 Q140 224 116 233'],
     ['quality','M132 278 156 272'],
     ['review','M246 250 270 244'],
-    ['judge','M271 226 Q240 220 238 199 L235 177 Q234 152 253 145'],
-    ['planner','M238 48 117 80','loopU',[168,22]],
-    ['conflict','M334 38 Q358 34 361 77 L380 335 Q382 365 356 372 L322 384','toConflict',[310,357]],
+    ['conflict','M271 226 Q240 220 238 199 L235 177 Q234 152 253 145'],
+    ['planner','M233 399 L42 427 Q8 432 8 397 L8 145 Q8 122 23 114','loopU',[148,411]],
+    ['judge','M334 38 Q358 34 361 77 L380 335 Q382 365 356 372 L322 384','toJudge',[310,357]],
     ['summarizer','M232 438 147 470']
   ]
 };
@@ -807,7 +804,7 @@ function highlightRoutes(){
   document.querySelectorAll('#routes [data-to]').forEach(path=>{
     const target = path.dataset.to;
     const active = target==='planner' ? $('loopU').classList.contains('on') :
-      (target==='conflict' && $('toConflict').classList.contains('on')) || $('node-'+target).classList.contains('active');
+      (target==='judge' && $('toJudge').classList.contains('on')) || $('node-'+target).classList.contains('active');
     path.classList.toggle('on',active);
   });
 }
@@ -853,7 +850,7 @@ scene.onpointermove = e=>{
 scene.onpointerleave = ()=>scene.removeAttribute('style');
 
 const TOOL_NAMES = {
-  web_search:'网页搜索', image_search:'图片搜索', reverse_search:'反向图片检索', geolocate:'地理定位'
+  web_search:'网页搜索', image_search:'图片搜索', reverse_search:'反向图片检索'
 };
 const state = { runId: null, es: null, round: 0, file: null, busy: false, runs: [] };
 function followingRun(){
@@ -892,9 +889,9 @@ function markDone(id,text='完成'){
   const el = $('node-' + id);
   if(el){ el.classList.remove('active','failed'); el.classList.add('done'); el.querySelector('.act').textContent = text; }
 }
-function setLoop(on){
+function setLoop(on,feedback){
   $('loopU').classList.toggle('on', on);
-  $('loopLabel').innerHTML = on ? '证据不足，<br>返回规划' : '证据不足，<br>进入下一轮';
+  $('loopLabel').innerHTML = on ? (feedback?.reason==='conflict'?'冲突未解，<br>回查来源':'证据不足，<br>返回规划') : '冲突或证据不足时回查';
 }
 const verdicts = {SUPPORTED:'证据支持',REFUTED:'证据反驳',NEI:'证据不足',MISCAPTIONED:'图文不符'};
 const statuses = {completed:'已完成',invalid_input:'输入无效',failed:'核验失败',running:'核验中',interrupted:'已中断',exited:'已退出'};
@@ -1268,6 +1265,12 @@ function presentTrace(){
     const details=Object.entries(q.checks||{}).map(([k,v])=>(checks[k]||k)+' · '+(v==null?'待核实':v?'通过':'未通过'));
     add(e.title||e.url||actionName(e.action),[...details,...(q.reasons||[])].join('\n'),[tag,status].filter(Boolean).join(' · '),e.url);
   }
+  function showFeedback(feedback,tag){
+    if(!feedback)return;
+    add(feedback.reason==='conflict'?'争议待核实':'证据缺口',feedback.gap,tag);
+    add('补查方向',feedback.next_search,tag);
+    for(const url of feedback.sources||[])add('争议来源',url,tag,url);
+  }
   const hasEvent=(agent,event)=>detail.events.some(e=>e.agent===agent&&e.event===event);
   const started=new Map();
   let round=0, action='',reviewNumber=0,finalRound=false;
@@ -1282,7 +1285,10 @@ function presentTrace(){
     const duration=started.has(key)&&['end','error'].includes(e.event)?e.ts-started.get(key):null;
     const tag=(round?'第 '+round+' 轮 · ':'')+time+(duration!=null&&duration>=0?' · '+duration.toFixed(2)+' 秒':'');
     if(stage===id && e.event==='start'){
-      if(id==='planner')add('开始规划'+(e.limit?' · 最多 '+e.limit+' 轮':''),round>1?'上一轮证据不足，继续寻找新来源。':claim,tag);
+      if(id==='planner'){
+        add('开始规划'+(e.limit?' · 最多 '+e.limit+' 轮':''),round>1?'根据上一轮反馈寻找新来源。':claim,tag);
+        showFeedback(e.feedback,tag);
+      }
       if(id==='actor'&&e.agent==='actor')add('执行检索',actionName(action),tag);
       if(id==='quality')add('检查 '+e.total+' 条候选来源',actionName(action),tag);
       if(id==='review')add('开始归纳本轮证据',e.batches!=null?'本轮汇集 '+e.batches+' 批检索结果。':'',tag);
@@ -1310,21 +1316,25 @@ function presentTrace(){
       reviewNumber++;
     }
     if(id==='judge'&&e.agent==='judge'&&e.event==='end'){
-      const next=e.verdict==='NEI'&&!(e.final??finalRound);
+      const next=e.repeat??(e.verdict==='NEI'&&!(e.final??finalRound));
       const changed=summary.verdict && summary.verdict!==e.verdict && !next;
-      const route=next?'证据不足，返回规划阶段。':changed?'复核后，结论修正为「'+label(summary.verdict)+'」。':'本轮判定结束，进入最终复核。';
-      add('阶段判定 · '+label(e.verdict),[e.explanation,route].filter(Boolean).join('\n\n'),tag);
+      const stop={limit:'达到轮次上限。',no_actions:'没有新检索动作。',decided:'本轮已有明确结论。'};
+      const route=next?'返回规划，继续检索。':stop[e.stop_reason]||(changed?'复核后修正为「'+label(summary.verdict)+'」。':'本轮判定结束。');
+      const initial=e.initial_verdict||e.verdict;
+      add('模型初判 · '+label(initial),e.explanation,tag);
+      showFeedback(e.feedback,tag);
+      add('本轮结论 · '+label(e.verdict),route,tag);
     }
     if(id==='judge'&&e.agent==='judge'&&e.event==='confirmed'){
       add((e.previous===e.verdict?'复核确认':'复核修正')+' · '+label(e.verdict),e.explanation||'维持阶段判定。',tag);
     }
     if(id==='conflict'&&e.agent==='conflict'){
-      if(e.event==='start')add('开始交叉比对',e.sources+' 条已采纳来源',time);
-      if(e.event==='end')add('完成冲突检查',e.conflicts?'涉及 '+e.conflicts+' 条来源。':'未发现冲突。',tag);
+      if(e.event==='start')add('开始交叉比对',e.sources+' 条已采纳来源',tag);
+      if(e.event==='end')add(e.resolved?'原冲突已消解':'完成冲突检查',e.conflicts?'涉及 '+e.conflicts+' 条来源。':'未发现冲突。',tag);
       if(e.event==='skip'||e.event==='error')add(e.event==='skip'?'已跳过':'检查未完成',e.reason,tag);
       if(e.event==='start'){
-        const indices=detail.events.find(item=>item.agent==='conflict'&&item.event==='end')?.indices||[];
-        (e.entries||[]).forEach((item,i)=>add('来源 '+(i+1)+' · '+actionName(item.action),item.text,indices.includes(i+1)?'涉及冲突':'参与比对',item.url));
+        const indices=detail.events.find(item=>item.agent==='conflict'&&item.event==='end'&&item.iteration===e.iteration)?.indices||[];
+        (e.entries||[]).forEach((item,i)=>add('来源 '+(i+1)+' · '+actionName(item.action),item.text,'第 '+round+' 轮 · '+(indices.includes(i+1)?'涉及冲突':'参与比对'),item.url));
       }
     }
     if(id==='summarizer'&&e.agent==='summarizer'&&e.iteration==null&&e.event==='start')add('开始生成报告',e.detail,time);
@@ -1391,7 +1401,7 @@ function clearActivity(failed=false){
   });
   document.querySelectorAll('.chip.active').forEach(el=>el.classList.remove('active'));
   setLoop(false);
-  $('toConflict').classList.remove('on');
+  $('toJudge').classList.remove('on');
 }
 function resetStages(){
   clearTimeout(state.replay?.timer);
@@ -1609,8 +1619,8 @@ function handleEvent(ev){
         el.classList.remove('active','done','failed');
         el.querySelector('.act').textContent = '';
       });
-      $('toConflict').classList.remove('on');
-      setLoop(state.round > 1);
+      $('toJudge').classList.remove('on');
+      setLoop(state.round > 1,ev.feedback);
       setNode('planner', true, `第 ${state.round} 轮 · 规划中`);
     }
     if(ev.event === 'end'){
@@ -1636,22 +1646,24 @@ function handleEvent(ev){
   } else if(agent === 'judge'){
     if(ev.event === 'start'){
       state.finalRound = ev.final;
+      $('toJudge').classList.add('on');
       setNode('judge', true, '判定中');
     }
     if(ev.event === 'end'){
       markDone('judge',verdicts[ev.verdict]||ev.verdict);
       addLog('判定：' + ev.verdict);
-      const repeat = ev.verdict === 'NEI' && !(ev.final ?? state.finalRound);
-      setLoop(repeat);
-      $('toConflict').classList.toggle('on', !repeat);
-      if(repeat) addLog('证据不足，返回任务规划。');
+      const repeat = ev.repeat ?? (ev.verdict === 'NEI' && !(ev.final ?? state.finalRound));
+      setLoop(repeat,ev.feedback);
+      $('toJudge').classList.remove('on');
+      if(ev.feedback)addLog('裁决反馈 · '+ev.feedback.gap+' · 补查方向 · '+ev.feedback.next_search);
+      if(repeat)addLog(ev.feedback?.reason==='conflict'?'冲突未解，返回任务规划。':'证据不足，返回任务规划。');
     }
     if(ev.event==='confirmed')markDone('judge',verdicts[ev.verdict]||ev.verdict);
   } else if(agent === 'summarizer'){
     const stage = ev.iteration != null ? 'review' : 'summarizer';
     if(ev.event === 'start'){
       if(stage==='summarizer'){
-        $('toConflict').classList.remove('on');
+        $('toJudge').classList.remove('on');
         const conflict = $('node-conflict');
         if(conflict.classList.contains('active') && state.replay && detail.report?.result?.conflicts?.length){
           markDone('conflict',detail.report.result.conflicts.length+' 条冲突来源');
@@ -1667,8 +1679,7 @@ function handleEvent(ev){
     if(ev.event === 'end'){ markDone(stage); }
   } else if(agent === 'conflict'){
     if(ev.event === 'start'){ setNode('conflict', true, '检查冲突'); }
-    if(ev.event !== 'start')$('toConflict').classList.remove('on');
-    if(ev.event==='end')markDone('conflict',ev.conflicts?ev.conflicts+' 条冲突来源':'未发现冲突');
+    if(ev.event==='end')markDone('conflict',ev.conflicts?ev.conflicts+' 条冲突来源':ev.resolved?'冲突已消解':'未发现冲突');
     if(ev.event==='error'||ev.event==='skip'){
       const node=$('node-conflict');
       node.classList.remove('active');

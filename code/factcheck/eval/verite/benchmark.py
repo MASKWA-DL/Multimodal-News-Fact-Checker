@@ -9,7 +9,6 @@ from config.globals import data_root_dir
 from factcheck.common import Label, Content
 from factcheck.eval.benchmark import Benchmark
 from factcheck.tools.text_extractor import OCR
-from factcheck.tools.geolocator import Geolocate
 from factcheck.tools.object_detector import DetectObjects
 from factcheck.tools import WebSearch, ImageSearch, ReverseSearch
 
@@ -45,7 +44,7 @@ class VERITE(Benchmark):
     Judge if there is any alignment issue between image and text. Does the image deliver any support for the claim or is it taken out of context?
     If the claim text is actually true but the image shows a different event, then the verdict is out-of-context."""
 
-    available_actions = [WebSearch, Geolocate, ImageSearch, ReverseSearch]
+    available_actions = [WebSearch, ImageSearch, ReverseSearch]
 
     def __init__(self, variant="dev"):
         super().__init__(f"VERITE ({variant})", variant)

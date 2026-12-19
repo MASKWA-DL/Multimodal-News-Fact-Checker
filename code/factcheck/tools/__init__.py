@@ -3,7 +3,6 @@ from typing import Optional
 from factcheck.common.modeling import Model
 from factcheck.tools.credibility_checker import CredibilityChecker, CredibilityCheck
 from .face_recognizer import FaceRecognizer, FaceRecognition
-from .geolocator import Geolocator, Geolocate
 from .object_detector import ObjectDetector, DetectObjects
 from .search.searcher import Searcher
 from .search.common import WebSearch, WikiDumpLookup, WikiLookup, ReverseSearch, ImageSearch
@@ -13,7 +12,6 @@ from .tool import Tool
 TOOL_REGISTRY = [
     CredibilityChecker,
     FaceRecognizer,
-    Geolocator,
     ObjectDetector,
     Searcher,
     TextExtractor,
@@ -25,7 +23,6 @@ ACTION_REGISTRY = {
     DetectObjects,
     WikiLookup,
     ReverseSearch,
-    Geolocate,
     FaceRecognition,
     CredibilityCheck,
     OCR,
@@ -34,7 +31,6 @@ ACTION_REGISTRY = {
 
 IMAGE_ACTIONS = {
     ReverseSearch,
-    Geolocate,
     FaceRecognition,
     OCR,
     DetectObjects,

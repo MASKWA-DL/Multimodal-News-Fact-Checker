@@ -8,7 +8,6 @@ from config.globals import data_root_dir, random_seed
 from factcheck.common import Label, Content
 from factcheck.eval.benchmark import Benchmark
 from factcheck.tools.text_extractor import OCR
-from factcheck.tools.geolocator import Geolocate
 from factcheck.tools.object_detector import DetectObjects
 from factcheck.tools import WebSearch, ImageSearch, ReverseSearch
 
@@ -46,7 +45,7 @@ class NewsCLIPpings(Benchmark):
 
     base_path = data_root_dir / "NewsCLIPpings/news_clippings/visual_news/origin/"
 
-    available_actions = [WebSearch, Geolocate, ImageSearch, ReverseSearch]
+    available_actions = [WebSearch, ImageSearch, ReverseSearch]
 
     def __init__(self, variant="val", n_samples: int=None):
         super().__init__(f"NewsCLIPpings ({variant})", variant)
