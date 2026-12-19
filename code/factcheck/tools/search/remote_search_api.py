@@ -1,10 +1,11 @@
+import io
 import os
 import pickle
 import re
 from pathlib import Path
 from typing import Optional
-import io
 import time
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -13,34 +14,15 @@ from PIL import Image as PillowImage, UnidentifiedImageError
 from config.globals import temp_dir, firecrawl_url
 from factcheck.common.misc import Query
 from factcheck.common import logger, MultimediaSnippet, Image
+from factcheck.common.events import emit
 from factcheck.tools.search.search_api import SearchAPI
+from factcheck.tools.search.source_filter import (
+    ExcludedSource, check_content, check_url, checked_get, is_fact_checking_site, is_redirector,
+)
 from factcheck.tools.search.common import SearchResult
 from factcheck.utils.parsing import md, get_markdown_hyperlinks, is_image_url, get_domain, strip_media_refs
 
 MAX_MEDIA_PER_PAGE = 32  # Any media URLs in a webpage exceeding this limit will be ignored.
-
-fact_checking_urls = [
-    "snopes.com",
-    "politifact.com",
-    "factcheck.org",
-    "truthorfiction.com",
-    "fullfact.org",
-    "leadstories.com",
-    "hoax-slayer.net",
-    "checkyourfact.com",
-    "reuters.com/fact-check",
-    "reuters.com/article/fact-check",
-    "apnews.com/APFactCheck",
-    "factcheck.afp.com",
-    "poynter.org",
-    "factcheck.ge",
-    "vishvasnews.com",
-    "boomlive.in",
-    "altnews.in",
-    "thequint.com/news/webqoof",
-    "factcheck.kz",
-    "data.gesis.org/claimskg/claim_review",
-]
 
 # These sites don't allow bot access/scraping. Must use a
 # proprietary API or a different way to access them.
@@ -95,7 +77,9 @@ class RemoteSearchAPI(SearchAPI):
         super().__init__()
         self.max_search_results = max_search_results
         self.search_cached_first = activate_cache
-        self.cache_file_name = f"{self.name}_cache.pckl"
+        # Pre-filter caches cannot prove which URL supplied a page.
+        self.cache_file_name = f"{self.name}_filtered_v1_cache.pckl"
+        self.exclusions = []
         self.path_to_cache = os.path.join(Path(temp_dir) / self.cache_file_name)
         self.cache_hit = 0
         self.cache: dict[Query, SearchResult] = {}
@@ -130,10 +114,47 @@ class RemoteSearchAPI(SearchAPI):
         self.cache[query] = search_result
         self._save_data()
 
+    def record_exclusion(self, origin: str, error: ExcludedSource):
+        def public_url(url):
+            try:
+                parts = urlsplit(url)
+                return f"{parts.scheme}://{parts.hostname}{parts.path}"[:400]
+            except ValueError:
+                return ""
+
+        record = dict(engine=self.name, origin=public_url(origin), target=public_url(error.url),
+                      reason=str(error))
+        self.exclusions.append(record)
+        emit("tool", "filtered", **record)
+        logger.log(f"来源过滤 · {record['origin']} → {record['target']} · {error}")
+
+    def _screen(self, result):
+        # Also covers snippet-only providers and previously saved results.
+        if result is None:
+            return None
+        kept = []
+        for source in result.sources:
+            try:
+                check_url(source.url, final=True)
+                check_content(source.url, f"{source.title}\n{source.text}")
+            except ExcludedSource as error:
+                self.record_exclusion(source.url, error)
+            else:
+                kept.append(source)
+        result.sources = kept
+        return result
+
     def search(self, query: Query) -> SearchResult:
         # Try to load from cache
         if self.search_cached_first:
-            cache_results = self.search_cache(query)
+            cache_results = self._screen(self.search_cache(query))
+            if cache_results and not cache_results.sources:
+                cache_results = None
+            # Legacy image entries contain only an obsolete media ID. Re-fetch
+            # those entries instead of returning an empty set of source texts.
+            if cache_results and query.search_type == "images" and not any(
+                    strip_media_refs(source.text or "") for source in cache_results.sources):
+                cache_results = None
             if cache_results:
                 self.cache_hit += 1
                 #debug_list = [source.summary.text for source in cache_results.sources]
@@ -148,7 +169,7 @@ class RemoteSearchAPI(SearchAPI):
                 return cache_results
 
         # Run actual search
-        search_result = super().search(query)
+        search_result = self._screen(super().search(query))
         # Never cache an empty result: a single failed or empty answer would otherwise
         # be served for the rest of the session, hiding later successful lookups.
         if getattr(search_result, "sources", None):
@@ -161,32 +182,36 @@ class RemoteSearchAPI(SearchAPI):
             return self.cache[query]
 
 
-def scrape(url: str) -> Optional[MultimediaSnippet]:
+def scrape(url: str, *, for_evidence: bool = True) -> Optional[MultimediaSnippet]:
     """Scrapes the contents of the specified webpage."""
+    if for_evidence:
+        check_url(url)
     if is_unsupported_site(url):
         logger.log(f"Skipping unsupported site {url}.")
         return None
 
-    if _firecrawl_is_running():
-        scraped = scrape_firecrawl(url)
-        
+    if not (for_evidence and is_redirector(url)) and _firecrawl_is_running():
+        scraped = scrape_firecrawl(url, for_evidence=for_evidence)
     else:
-        logger.warning(f"Firecrawl is not running! Falling back to Beautiful Soup.")
-        scraped = scrape_naive(url)
+        scraped = scrape_naive(url, for_evidence=for_evidence)
 
-    if scraped and is_relevant_content(str(scraped)):
-        return scraped
-    else:
-        return None
+    if for_evidence:
+        if not scraped and is_redirector(url):
+            raise ExcludedSource(url, "无法确认跳转后的实际来源")
+        if scraped:
+            check_content(url, str(scraped))
+    return scraped if scraped and is_relevant_content(str(scraped)) else None
 
-def scrape_naive(url: str) ->  Optional[MultimediaSnippet]:
+
+def scrape_naive(url: str, *, for_evidence: bool = True) -> Optional[MultimediaSnippet]:
     """Fallback scraping script."""
     # TODO: Also scrape images
     headers = {
         'User-Agent': 'Mozilla/4.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
     }
     try:
-        page = requests.get(url, headers=headers, timeout=5)
+        get = checked_get if for_evidence else requests.get
+        page = get(url, headers=headers, timeout=5)
 
         # Handle any request errors
         if page.status_code == 403:
@@ -197,14 +222,25 @@ def scrape_naive(url: str) ->  Optional[MultimediaSnippet]:
         page.raise_for_status()
 
         soup = BeautifulSoup(page.content, 'html.parser')
-        # text = soup.get_text(separator='\n', strip=True)
+        if for_evidence:
+            for tag in soup.select('link[rel~="canonical"][href], meta[property="og:url"][content]'):
+                check_url(urljoin(page.url, tag.get("href") or tag.get("content")), final=True)
+            for tag in soup.select('script[type="application/ld+json"]'):
+                if re.search(r'"@type"\s*:\s*\[?\s*"(?:https?://schema.org/)?ClaimReview"', tag.get_text(), re.I):
+                    raise ExcludedSource(page.url, "页面声明了 ClaimReview 事实核查类型")
+            if soup.title:
+                check_content(page.url, soup.title.get_text())
         if soup.article:
             # News articles often use the <article> tag to mark article contents
             soup = soup.article
         # Turn soup object into a Markdown-formatted string
         text = md(soup)
         text = postprocess_scraped(text)
-        return MultimediaSnippet(text)
+        snippet = MultimediaSnippet(text)
+        snippet.source_url = page.url or url
+        return snippet
+    except ExcludedSource:
+        raise
     except requests.exceptions.Timeout:
         logger.info(f"Timeout occurred while naively scraping {url}")
     except requests.exceptions.HTTPError as http_err:
@@ -226,7 +262,7 @@ def postprocess_scraped(text: str) -> str:
     return text
 
 
-def scrape_firecrawl(url: str) -> Optional[MultimediaSnippet]:
+def scrape_firecrawl(url: str, *, for_evidence: bool = True) -> Optional[MultimediaSnippet]:
     """Scrapes the given URL using Firecrawl. Returns a Markdown-formatted
     multimedia snippet, containing any (relevant) media from the page."""
     headers = {
@@ -275,8 +311,19 @@ def scrape_firecrawl(url: str) -> Optional[MultimediaSnippet]:
     success = response.json()["success"]
     if success and "data" in response.json():
         data = response.json()["data"]
-        text = data.get("markdown")
-        return _resolve_media_hyperlinks(text)
+        metadata = data.get("metadata") or {}
+        text = data.get("markdown") or ""
+        if for_evidence:
+            for field in ("sourceURL", "url", "ogUrl", "canonical"):
+                if metadata.get(field):
+                    check_url(metadata[field], final=True)
+            if not metadata.get("url"):
+                # sourceURL may just echo the initial URL. Resolve it independently.
+                return scrape_naive(url)
+            check_content(metadata["url"], (metadata.get("title") or "") + "\n" + text)
+        snippet = _resolve_media_hyperlinks(text)
+        snippet.source_url = metadata.get("url") or url
+        return snippet
     else:
         error_message = f"Unable to read {url}. No usable data in response."
         logger.info(f"Unable to read {url}. Skipping it.")
@@ -294,11 +341,11 @@ def _resolve_media_hyperlinks(text: str) -> Optional[MultimediaSnippet]:
     media_count = 0
     for hypertext, url in hyperlinks:
         # Check if URL is an image URL
-        if is_image_url(url) and not is_fact_checking_site(url) and not is_unsupported_site(url):
+        if not is_fact_checking_site(url) and not is_unsupported_site(url) and is_image_url(url):
             try:
                 # TODO: Handle very large images like: https://eoimages.gsfc.nasa.gov/images/imagerecords/144000/144225/campfire_oli_2018312_lrg.jpg
                 # Download the image
-                response = requests.get(url, stream=True, timeout=10)
+                response = checked_get(url, stream=True, timeout=10)
                 if response.status_code == 200:
                     img = PillowImage.open(io.BytesIO(response.content))
                     image = Image(pillow_image=img)  # TODO: Check for duplicates
@@ -314,6 +361,8 @@ def _resolve_media_hyperlinks(text: str) -> Optional[MultimediaSnippet]:
                 # Webserver is not reachable (anymore)
                 pass
 
+            except ExcludedSource:
+                raise
             except UnidentifiedImageError as e:
                 print(f"Unable to download image from {url}.")
                 print(e)
@@ -336,19 +385,10 @@ def _resolve_media_hyperlinks(text: str) -> Optional[MultimediaSnippet]:
 def _firecrawl_is_running():
     """Returns True iff Firecrawl is running."""
     try:
-        response = requests.get(firecrawl_url)
-    except (requests.exceptions.ConnectionError, requests.exceptions.RetryError):
+        response = requests.get(firecrawl_url, timeout=3)
+    except requests.RequestException:
         return False
     return response.status_code == 200
-
-
-def is_fact_checking_site(url: str) -> bool:
-    """Check if the URL belongs to a known fact-checking website."""
-    # Check if the domain matches any known fact-checking website
-    for site in fact_checking_urls:
-        if site in url:
-            return True
-    return False
 
 
 def is_unsupported_site(url: str) -> bool:

@@ -3,7 +3,6 @@ from io import BytesIO
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-import requests
 from PIL import Image as pillowImage
 from google.cloud import vision
 
@@ -13,7 +12,8 @@ from factcheck.common.medium import Image
 from factcheck.common.misc import ImageQuery, WebSource
 from factcheck.tools.search.common import ReverseSearchResult
 from factcheck.tools.search.remote_search_api import RemoteSearchAPI
-from factcheck.tools.search.remote_search_api import scrape, is_fact_checking_site, is_unsupported_site
+from factcheck.tools.search.remote_search_api import scrape, is_unsupported_site
+from .source_filter import ExcludedSource, check_content, checked_get
 
 
 class GoogleVisionAPI(RemoteSearchAPI):
@@ -56,21 +56,22 @@ class GoogleVisionAPI(RemoteSearchAPI):
         filtered_pages = filter_unique_stem_pages(web_detection.pages_with_matching_images)
         for page in filtered_pages:
             url = page.url
-            if is_fact_checking_site(url):
-                logger.log(f"Skipping fact-checking website: {url}")
-                continue
-
             if is_unsupported_site(url):
                 logger.log(f"Skipping unsupported website: {url}")
                 continue
 
             title = f'Found exact image on website with title: {page.page_title}' if hasattr(page,
                                                                                              'page_title') else "Found exact image on website"
-            scraped = scrape(url)
+            try:
+                check_content(url, title)
+                scraped = scrape(url)
+            except ExcludedSource as error:
+                self.record_exclusion(url, error)
+                continue
 
             if scraped:
                 web_sources.append(WebSource(
-                    url=url,
+                    url=getattr(scraped, "source_url", url),
                     title=title,
                     content=str(scraped),
                     query=query,
@@ -82,7 +83,7 @@ class GoogleVisionAPI(RemoteSearchAPI):
     def _download_image(self, image_url: str) -> Optional[Image]:
         """Download an image from a URL and return it as a Pillow Image."""
         try:
-            response = requests.get(image_url, timeout=7)
+            response = checked_get(image_url, timeout=7)
             response.raise_for_status()
             return Image(pillow_image=pillowImage.open(BytesIO(response.content)).convert('RGB'))
         except Exception as e:

@@ -23,6 +23,7 @@ from factcheck.common import EvidenceQuality, logger
 from factcheck.common.events import emit
 from factcheck.common.errors import ModelServiceError
 from factcheck.prompts.prompts import EventMatchPrompt
+from factcheck.utils.parsing import strip_media_refs
 
 MIN_CONTENT_LENGTH = 40
 DUPLICATE_SIMILARITY = 0.85  # above this, a source is flagged for review (never deleted)
@@ -101,7 +102,7 @@ class EvidenceChecker:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             return "地址缺失或不可用"
-        if len((getattr(source, "text", "") or "").strip()) < MIN_CONTENT_LENGTH:
+        if len(strip_media_refs(getattr(source, "text", "") or "")) < MIN_CONTENT_LENGTH:
             return f"正文过短（少于 {MIN_CONTENT_LENGTH} 字符），无法作为证据正文"
         return None
 
@@ -120,7 +121,7 @@ class EvidenceChecker:
         be stored first."""
         url = (getattr(source, "url", "") or "").strip()
         text = getattr(source, "text", "") or ""
-        normalized = _normalize(text)
+        normalized = _normalize(strip_media_refs(text))
 
         if (url, _fingerprint(text)) in self._adopted:
             return "same"
@@ -138,7 +139,7 @@ class EvidenceChecker:
         fingerprint = _fingerprint(text)
         self._adopted.add((url, fingerprint))
         self._adopted_texts[(url, fingerprint)] = text
-        self._adopted_normalized.add(_normalize(text))
+        self._adopted_normalized.add(_normalize(strip_media_refs(text)))
 
     # ---------------------------------------------------------- model relevance
 

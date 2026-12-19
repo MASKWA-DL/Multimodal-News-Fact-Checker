@@ -1297,6 +1297,9 @@ function presentTrace(){
     if(id==='planner'&&e.agent==='planner'&&e.event==='end'){
       add(e.actions?.length?'规划了 '+e.actions.length+' 个检索动作':'本轮无新增检索动作',[e.explanation,actions(e.actions||[])].filter(Boolean).join('\n\n'),tag);
     }
+    if(id==='actor'&&e.agent==='tool'&&e.event==='filtered'){
+      add('已过滤来源', [e.reason, e.origin, e.target!==e.origin?'拦截网址 · '+e.target:''].filter(Boolean).join('\n'),tag);
+    }
     if(id==='actor'&&e.agent==='tool'&&e.event==='search'){
       add(actionName(action||e.engine),[e.engine,e.query,e.failed?'检索失败':e.skipped?'跳过检索':'返回 '+e.sources+' 条来源'].filter(Boolean).join(' · '),tag);
     }

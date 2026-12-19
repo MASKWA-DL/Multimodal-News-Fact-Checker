@@ -2,7 +2,6 @@ import re
 from datetime import date
 from typing import Any, Optional
 
-import numpy as np
 from jinja2.exceptions import TemplateSyntaxError
 from openai import APIError
 
@@ -214,6 +213,9 @@ class Searcher(Tool):
         self.known_web_sources = set()
         self._known_by_url = {}
         self.stats = {s.name: 0 for s in self.search_apis.values()}
+        for engine in self.search_apis.values():
+            if hasattr(engine, "exclusions"):
+                engine.exclusions.clear()
         self.total_searches = 0
         self.failed_searches = 0
         self.successful_searches = 0
@@ -305,10 +307,10 @@ class Searcher(Tool):
         return MultimediaSnippet(self.llm.generate(summarize_prompt))
 
     def get_stats(self) -> dict[str, Any]:
-        total_searches = np.sum([n for n in self.stats.values()])
         return {
-            "Total searches": total_searches,
             "Search engine calls": self.stats,
+            "Filtered sources": [item for engine in self.search_apis.values()
+                                 for item in getattr(engine, "exclusions", [])],
             "Total searches": self.total_searches,
             "Failed searches": self.failed_searches,
             "Skipped searches": self.skipped_searches,

@@ -50,7 +50,7 @@ class Image(Medium):
         if pillow_image is not None:
             pillow_image = self._ensure_rgb_mode(pillow_image)
             # Save the image in a temporary folder
-            path_to_file = Path(temp_dir) / "media" / (datetime.now().strftime("%Y-%m-%d_%H-%M-%s-%f") + ".jpg")
+            path_to_file = Path(temp_dir) / "media" / (datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f") + ".jpg")
             path_to_file.parent.mkdir(parents=True, exist_ok=True)
             pillow_image.save(path_to_file)
 

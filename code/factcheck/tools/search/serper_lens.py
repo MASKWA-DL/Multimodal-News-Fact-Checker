@@ -12,6 +12,7 @@ from factcheck.common.misc import ImageQuery, WebSource
 from factcheck.tools.search.common import ReverseSearchResult
 from factcheck.tools.search.remote_search_api import RemoteSearchAPI, scrape
 from factcheck.utils.image_match import compare_images
+from .source_filter import ExcludedSource, check_content, check_url
 
 IMAGE_HOST_CONFIG_PATH = Path("config/image_host.yaml")
 SERPER_LENS_ENDPOINT = "https://google.serper.dev/lens"
@@ -223,7 +224,14 @@ class SerperLensAPI(RemoteSearchAPI):
                 continue
             title = item.get("title") or "Image match"
             summary_text = item.get("snippet") or item.get("description") or ""
-            scraped = scrape(url)
+            try:
+                check_url(url)
+                check_content(url, f"{title}\n{summary_text}")
+                scraped = scrape(url)
+            except ExcludedSource as error:
+                self.record_exclusion(url, error)
+                continue
+            url = getattr(scraped, "source_url", url)
             content = str(scraped) if scraped else summary_text or title
             sources.append(WebSource(url=url,
                                      title=title,

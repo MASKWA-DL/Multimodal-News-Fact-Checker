@@ -60,8 +60,9 @@ def identify_claims_with_images(claims):
         if "claimReview" in claim:
             for review in claim["claimReview"]:
                 if review.get("url"):
-                    scraped = scrape(review["url"])
-                    if scraped.has_images():
+                    # This script collects benchmark inputs, not verification evidence.
+                    scraped = scrape(review["url"], for_evidence=False)
+                    if scraped and scraped.has_images():
                         claim["hasImages"] = True
                         claim["imageReferences"] = scraped.images
                         scraped.images

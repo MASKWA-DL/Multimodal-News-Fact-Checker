@@ -3,7 +3,6 @@
 
 """Class for querying the Google Serper API."""
 
-import random
 import time
 from datetime import datetime
 from io import BytesIO
@@ -15,7 +14,9 @@ from PIL import Image as PillowImage
 from config.globals import api_keys
 from factcheck.common import logger, Image
 from factcheck.common.misc import Query, WebSource, TextQuery
-from factcheck.tools.search.remote_search_api import RemoteSearchAPI, scrape, is_fact_checking_site, is_unsupported_site
+from factcheck.utils.parsing import strip_media_refs
+from factcheck.tools.search.remote_search_api import RemoteSearchAPI, scrape, is_unsupported_site
+from .source_filter import ExcludedSource, check_content, check_url, checked_get
 from .common import SearchResult
 from .google_vision_api import get_base_domain
 
@@ -73,7 +74,7 @@ class SerperAPI(RemoteSearchAPI):
             self,
             search_term: str,
             search_type: str = 'search',
-            max_retries: int = 20,
+            max_retries: int = 3,
             **kwargs: Any,
     ) -> dict[Any, Any]:
         """Run query through Google Serper."""
@@ -85,35 +86,25 @@ class SerperAPI(RemoteSearchAPI):
             'q': search_term,
             **{key: value for key, value in kwargs.items() if value is not None},
         }
-        response, num_tries, sleep_time = None, 0, 0
-
-        while not response and num_tries < max_retries:
-            num_tries += 1
+        for attempt in range(1, max_retries + 1):
             try:
                 response = requests.post(
-                    f'{_SERPER_URL}/{search_type}', headers=headers, params=params, timeout=3,
+                    f'{_SERPER_URL}/{search_type}', headers=headers, params=params, timeout=(5, 15),
                 )
-
-                if response.status_code == 400:
-                    message = response.json().get('message')
-                    if message == "Not enough credits":
-                        error_msg = "No Serper API credits left anymore! Please recharge the Serper account."
-                        logger.critical(error_msg)
-                        raise RuntimeError(error_msg)
-
             except requests.exceptions.Timeout:
-                sleep_time = min(sleep_time * 2, 600)
-                sleep_time = random.uniform(1, 10) if not sleep_time else sleep_time
-                logger.warning(f"Unable to reach Serper API: Connection timed out. "
-                                    f"Retrying after {sleep_time} seconds.")
-                time.sleep(sleep_time)
-
-        if response is None:
-            raise ValueError('Failed to get a response from Serper API.')
-
-        response.raise_for_status()
-        search_results = response.json()
-        return search_results
+                if attempt == max_retries:
+                    raise
+                logger.warning(f"Serper request timed out. Retrying ({attempt}/{max_retries}).")
+                time.sleep(attempt)
+                continue
+            if response.status_code == 400 and response.json().get("message") == "Not enough credits":
+                raise RuntimeError("No Serper API credits left anymore! Please recharge the Serper account.")
+            if response.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                time.sleep(attempt)
+                continue
+            response.raise_for_status()
+            return response.json()
+        raise ValueError("At least one Serper request attempt is required.")
 
     def _parse_results(self, response: dict[Any, Any], query: Query) -> list[WebSource]:
         """Parse results from API response."""
@@ -149,46 +140,59 @@ class SerperAPI(RemoteSearchAPI):
 
         results = []
         result_key = self.result_key_for_type[query.search_type]
-        filtered_results = filter_unique_results_by_domain(response[result_key])
+        filtered_results = filter_unique_results_by_domain(response.get(result_key) or [])
         if result_key in response:
             for i, result in enumerate(filtered_results):
                 limit = query.limit or self.max_search_results
                 if len(results) >= limit:  # somehow the num param does not restrict requests.post image search results
                     break
-                text = result.get("snippet", "")
+                text = strip_media_refs(result.get("snippet") or "")
                 url = result.get("link", "")
-                if is_fact_checking_site(url):
-                    logger.log(f"Skipping fact-checking website: {url}")
-                    continue
                 if is_unsupported_site(url):
                     logger.log(f"Skipping unsupported website: {url}")
                     continue
 
                 image_url = result.get("imageUrl", "")
-                title = result.get('title')
+                title = strip_media_refs(result.get('title') or "")
 
-                if result_key == "organic":
-                    text = scrape(url=url)
-                    if not text:
-                        continue
-                    else:
+                try:
+                    check_url(url)
+                    check_content(url, f"{title}\n{text}")
+                    if result_key == "images" and image_url:
+                        check_url(image_url)
+                    if result_key == "organic":
+                        text = scrape(url=url)
+                        if not text:
+                            continue
+                        url = getattr(text, "source_url", url)
                         text = str(text)
 
-                elif result_key == "images":
-                    try:
-                        image_response = requests.get(image_url, timeout=10)
-                        image = Image(pillow_image=PillowImage.open(BytesIO(image_response.content)))
-                        if image:
-                            text += f"\n{image.reference}"
-
-                    except Exception as e:
-                        logger.log(f"Failed to download or open image: {e}")
+                    elif result_key == "images":
+                        # Serper often supplies just a title and a picture. Retrieve
+                        # the publisher's text independently of the image download.
+                        article = scrape(url=url)
+                        if article:
+                            url = getattr(article, "source_url", url)
+                            text = strip_media_refs(str(article))[:4000] or text
+                        if image_url:
+                            try:
+                                image_response = checked_get(image_url, timeout=10)
+                                image_response.raise_for_status()
+                                with PillowImage.open(BytesIO(image_response.content)) as picture:
+                                    picture.thumbnail((1280, 1280))
+                                    image = Image(pillow_image=picture.convert("RGB"))
+                                text = f"{image.reference}\n{text}"
+                            except (requests.RequestException, OSError, ValueError, PillowImage.DecompressionBombError) as e:
+                                logger.warning(f"Failed to download or open image: {type(e).__name__}")
+                except ExcludedSource as error:
+                    self.record_exclusion(result["link"], error)
+                    continue
 
                 try:
                     result_date = datetime.strptime(result['date'], "%b %d, %Y").date()
-                except (ValueError, KeyError):
+                except (ValueError, KeyError, TypeError):
                     result_date = None
-                results.append(WebSource(url=url, content=text, query=query, rank=i, date=result_date))
+                results.append(WebSource(url=url, title=title, content=text, query=query, rank=i, date=result_date))
 
         return results
 
