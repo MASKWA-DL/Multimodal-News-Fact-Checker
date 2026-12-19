@@ -1,6 +1,6 @@
 # 运行说明
 
-本文件说明如何在本机启动一次图文事实核验，以及环境、配置和常见问题的处理。
+适用于**修改调整阶段**的代码 `b21f46f`。可启动[网页工作台](#网页工作台)，也可以直接运行命令行样例。两者共用核验逻辑。
 
 > 所有命令都必须在**本目录**（`code/`）下执行。代码使用相对路径读取提示词模板与配置文件，换目录会直接报错。
 
@@ -8,34 +8,40 @@
 
 | 项目 | 要求 |
 |---|---|
-| Python | 3.10.x（随项目提供的虚拟环境基于 3.10.11） |
+| Python | 3.10.x（本机验证版本 3.10.11） |
 | 操作系统 | Windows（当前环境），Linux 需另建虚拟环境 |
 | GPU | 不需要，纯 CPU 即可运行 |
 | 网络 | 需要能访问模型接口与搜索接口 |
 
-项目已附带虚拟环境 `venv/`，一般无需重建，直接用 `venv\Scripts\python.exe` 启动即可。
+本机已有虚拟环境时可直接使用 `venv\Scripts\python.exe`。Git 仓库不包含虚拟环境，首次克隆请先按第七节安装依赖。
 
 ## 二、配置密钥
 
-密钥文件：`config/api_keys.yaml`
+在 `code/` 下创建本地配置。以下命令会保留已有文件。
+
+```powershell
+if (-not (Test-Path -LiteralPath "config/api_keys.yaml")) {
+    Copy-Item -LiteralPath "config/api_keys.example.yaml" -Destination "config/api_keys.yaml"
+}
+```
+
+在 `config/api_keys.yaml` 中填写实际使用的密钥。
 
 ```yaml
 deepseek_api_key: '<你的 DeepSeek 开放平台密钥>'
-serper_api_key: '<你的 Google 搜索密钥>'
+serper_api_key: '<你的 Serper API 密钥>'
 ```
 
 说明：
 
 - 网页和命令行样例默认使用 `deepseek-flash`，通过 `https://api.deepseek.com` 接收文本和图片。接口地址不受 `OPENAI_BASE_URL` 影响。
 - 默认关闭深度思考以缩短多轮核验的等待时间。报告中的费用按高峰期未命中缓存的单价估算，实际费用以 DeepSeek 开放平台账单为准。
-- `serper_api_key` 用于网页与图片检索。不填会退回 DuckDuckGo，但该渠道限流严重，实际不可用。
+- `serper_api_key` 用于网页、图片和 Lens 反向检索。缺少该密钥时回退到 DuckDuckGo，可用动作受限，也可能遇到限流。
 - 该文件已被 `.gitignore` 排除，**不要提交**。
 
 ## 三、启动命令（Windows PowerShell）
 
 ```powershell
-cd "E:\云大资料\大三课程材料\网安中训\工程\code"
-
 $env:PYTHONUTF8="1"
 $env:NLTK_DATA="$PWD\nltk_data"
 
@@ -49,7 +55,7 @@ $env:NLTK_DATA="$PWD\nltk_data"
 | `PYTHONUTF8` | 规避中文路径下的编码问题 | 必需 |
 | `NLTK_DATA` | 语料缓存目录 | 可选，仅部分评估脚本需要 |
 
-跑一次约 5 轮迭代、38 次模型调用、10 次检索，耗时 7～8 分钟。
+默认最多 5 轮。规划器按需选择工具，每轮在裁决前检查累计证据。若冲突仍未解决或缺少证据，下一轮会收到争议来源、证据缺口和补查建议。没有新动作、达到上限或得到明确结论时停止。实际调用次数和主流程耗时见当次 `stats.json`。
 
 ## 四、查看结果
 
@@ -62,6 +68,7 @@ out/fact-check/<运行标识>/
 ├── result.json             结构化结果（样本标识、结论、证据列表、动作、推理、统计）
 ├── stats.json              本次运行的统计（耗时、调用次数、token、费用）
 ├── run_meta.json           本次运行的身份、状态、起止时间、错误及结果信息
+├── events.jsonl            网页运行的节点事件、工具调用、来源过滤与回查记录
 ├── log.txt                 完整过程日志（检索、抓取、判定）
 ├── model_communication.txt 每次模型问答的完整提示与回复
 └── media/                  报告中引用的图片
@@ -82,7 +89,7 @@ out/fact-check/<运行标识>/
 
 报告结构：主张 → 动作记录 → 证据 → 推理 → 结论 → 核验理由。
 
-> 说明：每次运行写入独立目录，不会覆盖之前的报告；同一目录重复保存仍会覆盖，需要保留时请换目录。历史结果可直接对比，清理时手动删除对应目录即可。
+> 网页和单条样例先在 `_staging/` 生成报告，再发布到本次运行目录。发布时遇到同名文件会拒绝覆盖。失败或中断时先检查 `run_meta.json` 和 `run_record.json`，此时可能没有最终报告。
 
 ## 四·补充、反向图片搜索
 
@@ -102,20 +109,26 @@ base_url: "https://raw.githubusercontent.com/<用户名>/<仓库>/main/images/"
 
 - 仓库必须 **public**，分支与默认分支一致
 - 仓库里的文件名与本地一致；若本地是 `.webp`、仓库是 `.jpg`，程序会自动尝试 `.jpg/.jpeg/.png`
-- 图片**没发布**时不会报错：记录一条警告，本次跳过反查，其余流程照常
+- 工作台不会自动把上传图片发布到公网。仓库中找不到对应图片或内容不匹配时会记录原因，跳过反查。访问或解码异常按工具故障记录。
 
 文件名只用于查找候选地址，程序还会下载公网图片，用结构、颜色和宽高比与本地图比较；本地缓存以图片内容 SHA-256 区分。该检查为经验性一致性筛选，尚未评估真实误判率，不能代替照片来源和事件语境核查。转换格式的同图可通过，检测到不匹配时告警跳过。
 
-## 四·补充二、证据质量检查
+## 四·补充二、来源过滤和证据质检
 
-检索回来的每条来源都要先过一道质量关口，**不合格的来源不会进入摘要、报告和判断**。
+**检索时先排除已识别的核查内容。** 系统检查网址、跳转目标、页面元数据和部分转载标记。拦截后不会改用该结果的标题或摘要。无明确标记的转载仍可能漏过。
+
+- 网页点开“证据检索”可看过滤原因。对应记录在 `events.jsonl` 的 `tool.filtered` 事件和 `stats.json` 的 `Tools.searcher["Filtered sources"]` 中。记录里的原始网址和拦截网址都去掉了查询参数。
+- 新缓存位于 `out/temp/<引擎>_filtered_v1_cache.pckl`。旧缓存留在原处，首次重复查询可能重新消耗额度。命中新缓存后仍会筛查来源。
+- 图片搜索会尝试抓取图片发布页正文。图片下载成功、接口返回 HTTP 200，都不能说明证据已被采纳。
+
+**余下候选进入质检。** 检索时已拦截的来源不计入下表，也不计入 `dropped_sources`。
 
 | 检查 | 由谁判断 | 处理 |
 |---|---|---|
-| 来源可追溯 | 程序规则：地址是否为 http(s)、正文是否过短 | 不通过 → 排除 |
+| 来源可追溯 | 程序检查 HTTP(S) 地址和有效正文，去掉媒体引用后至少 40 个字符 | 不通过则排除 |
 | 事件相关性 | 模型：一次性判断一批来源是否属于同一主题 | 主题不符 → 排除；回答不可用时按"待核实"保留 |
 | 来源独立性 | 程序规则：规范化空白后全文完全相同才确认重复，跨网址也适用 | 精确匹配先于相似判断；重复只留一份，文字相似度 ≥ 0.85 仅标"待核实"并保留 |
-| 无证据兜底 | 程序规则：全程没有任何可用来源 | 结论强制为 NEI，并改写最终判断 |
+| 无证据兜底 | 正常检索后没有带摘要且含采纳来源的检索证据 | 本轮记为 NEI，有预算和新动作时补查 |
 
 判定结果会写进报告，**按来源计数**：
 
@@ -152,44 +165,36 @@ base_url: "https://raw.githubusercontent.com/<用户名>/<仓库>/main/images/"
 
 **注意**：事件相关性只排除"主题不同"的来源（例如用体育新闻佐证天气），**同一主题但年份或地点不同**的来源仍保留——它们往往正是反驳主张的关键证据。
 
-当前文字证据质量关口已通过独立技术复验，详情见[第 2 阶段验收报告](../测试/第2阶段验收报告.md)。待核实来源仍计入可用来源；独立图片语境检查和完整证据充分性分析尚未实现，不能由本节功能推断全部事实判断准确。
+**待核实来源可以提供线索，单独不足以支撑确定结论。** 启用质检后，可用检索证据必须有摘要且至少有一条 `accepted` 来源。如果检索有失败、没有任何成功检索且没有可用证据，任务记为核验未完成，不输出事实结论。正常检索后仍缺证或冲突未解，才可能得到最终的证据不足（NEI）。
 
-关闭方式：`FactChecker(llm=..., check_evidence_quality=False)`。
+文字证据质检的历史验收范围见[第 2 阶段验收报告](../测试/第2阶段验收报告.md)。独立图片语境检查和完整证据充分性分析仍未实现。
+
+`FactChecker(llm=..., check_evidence_quality=False)` 会同时关闭证据质检与冲突检查。远程检索的来源过滤仍然生效。
+
 ## 五、修改核验的内容
 
-入口脚本 `scripts/run.py`：
+核验自己的图文时，建议直接在网页上传图片并填写完整主张。使用[命令行样例](scripts/run.py)时，以下三处控制输入和模型。
 
-```python
-output_dir = make_run_dir()          # 每次运行一个独立目录
-
-fact_checker = FactChecker(llm="deepseek")
-claim = ["The image",
-         Image("in/example/sahara.webp"),
-         "shows the Sahara in 2023 covered with snow!"]
-report, meta = fact_checker.verify_claim(claim)
-
-report.save_to(output_dir)
-```
-
-- 换图片：把文件放进 `in/example/`，改 `Image("...")` 的路径。
-- 换主张：改 `claim` 列表里的文字（列表按顺序拼接成完整主张）。
-- 换模型：`llm="..."` 填 `config/available_models.csv` 里登记的简写；新增模型在该表加一行即可。
+| 设置 | 用法 |
+|---|---|
+| 图片 | 默认读取 `in/example/sahara.webp`。在 PowerShell 中设置 `$env:FACTCHECK_SAMPLE="in/example/sahara.jpg"` 可切换图片，清除该变量后恢复默认值 |
+| 主张 | 修改入口中的 `CLAIM_TEXT`。脚本依次拼接 `The image`、图片和该字段。仅改变图片路径时配文不会跟着变化 |
+| 模型 | `MODEL` 使用 `config/available_models.csv` 中的别名。切换前需核对图文能力、接口实现和对应密钥 |
 
 ## 六、常见问题
 
 | 现象 | 原因与处理 |
 |---|---|
-| `Firecrawl is not running! Falling back to Beautiful Soup` | 网页抓取服务未启动，自动降级为直连解析。**属正常降级**，不影响运行，部分站点可能抓不到正文。 |
-| `No Serper API key provided. Falling back to DuckDuckGo` | 未配置搜索密钥。DuckDuckGo 会返回 202 限流，实际检索不到结果。 |
-| `Unable to reach Serper API: Connection timed out` | 搜索接口网络抖动，程序会自动重试。 |
+| 发布页缺少正文 | 部分站点无法抓取，检查图片发布页可访问性和质检原因。Firecrawl 不可用时会尝试直连解析。 |
+| 搜索回退到 DuckDuckGo | 检查 `serper_api_key` 是否配置。回退渠道可能限流。 |
+| Serper 网页或图片检索超时 | 连接超时 5 秒，读取超时 15 秒，超时最多尝试 3 次。授权与额度问题须检查账户。Lens 有独立的请求策略。 |
 | 报编码错误 / 中文路径相关异常 | 确认已设置 `PYTHONUTF8=1`。 |
 | 首次运行很慢 | 需要下载分词词表并建立检索缓存，之后会快一些。 |
-| 反查图片（reverse_search）不可用 | 检查 Serper 密钥、图片托管配置及公网图片是否对应本地输入；未发布、不匹配或接口失败时会告警并跳过。 |
+| 反查图片（reverse_search）不可用 | 在检索详情中区分未规划、图片未匹配、接口异常。检查 Serper 密钥、托管地址与公网图片内容。 |
 
 ## 七、重建虚拟环境（仅在需要时）
 
 ```powershell
-cd "E:\云大资料\大三课程材料\网安中训\工程\code"
 $env:PYTHONUTF8="1"
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements.txt --index-url https://pypi.tuna.tsinghua.edu.cn/simple --only-binary pyreqwest-impersonate
@@ -209,14 +214,13 @@ python -m venv venv
 
 数据准备与评测不在本说明范围内。
 
-## 八·补充、前端界面（阶段 4，第一版）
+## 网页工作台
 
 本机网页界面：上传图片并填写主张文本，页面实时显示核验过程，结束后可查看和下载报告。
 
 启动（Windows PowerShell）：
 
 ```powershell
-cd "E:\云大资料\大三课程材料\网安中训\工程\code"
 $env:PYTHONUTF8="1"
 $env:NLTK_DATA="$PWD\nltk_data"
 .\venv\Scripts\python.exe -m webapp.server
@@ -227,20 +231,26 @@ $env:NLTK_DATA="$PWD\nltk_data"
 | 页面元素 | 说明 |
 |---|---|
 | 输入区 | 选择图片、填写主张，点击“开始核验” |
-| 过程图 | 规划 → 检索与质检 → 归纳 → 冲突检查 → 裁决。若冲突未解或证据不足，裁决反馈引导下一轮规划。结束后生成报告。工具条显示网页搜索、图片搜索和反向图片检索 |
-| 实时日志 | 流式显示本次运行的 `log.txt` |
+| 过程图 | 七个节点展示规划、检索、质检、归纳、冲突检查、事实判定和报告生成。点击节点可按轮次查看记录，回查路线跟随后端裁决事件 |
+| 实时日志 | 流式显示本次运行的 `log.txt`。模型请求与回复可单独查看 `model_communication.txt` |
 | 结果区 | 结论（中英文）、采纳/剔除的证据及理由、未解决的问题，以及 report.md / report.pdf / result.json / 日志的下载链接 |
-| 历史记录 | 列出 `out/fact-check/` 下的历史运行，可点开回看 |
+| 历史记录 | 列出最近 30 次运行。有事件文件的已完成任务可以回放，回放不会再次调用模型或搜索接口 |
 
 说明与限制：
 
-- 同一时间只跑一条核验任务（并发会互相影响缓存）；每次约 1—4 分钟，有模型与搜索费用。
-- 上传的图片若要使用反向图片检索，必须已在 `config/image_host.yaml` 指向的图片仓库中有同名文件；否则按原有逻辑跳过并在事件与日志中说明原因。
+- 同一服务实例一次只启动一条任务，忙时返回 `busy`，不自动排队。实际运行会消耗模型与检索额度。
+- 反查条件见第四节。网页上传内容与内置样本字节完全相同时会恢复样本原名，便于查找已发布的图片。
 - 端口可用环境变量 `FACTCHECK_WEB_PORT` 修改（默认 8765）。
 - 前端只增加入口与展示，不改变核验逻辑；命令行用法继续可用。运行时的结构化事件写入该次运行的 `events.jsonl`，未设置 `FACTCHECK_EVENT_LOG` 时为空操作，不影响命令行运行与离线测试。
 
-## 九、注意事项
+## 九、离线回归与注意事项
+
+在已配置环境中运行以下命令。代码 `b21f46f` 共通过 28 项测试，详见[联调与复测记录](../测试/API联调与图片检索复测-2026-12-19.md)。离线测试不调用付费接口。
+
+```powershell
+.\venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
+```
 
 - 密钥只写在 `config/api_keys.yaml`，不要写进代码或提交到版本库。
 - 修改代码后建议先跑一次 `python -c "import factcheck.fact_checker"` 确认导入无误。
-- 详细架构与改造指引见项目根目录的 `架构与流程实现.md`。
+- 详细流程、各轮反馈字段和故障排查见[架构与流程实现](../架构与流程实现.md)。

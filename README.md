@@ -1,5 +1,13 @@
 ![FACT CHECKER pixel art banner: a magnifying glass scanning news cards connected to evidence sources](assets/readme-pixel-banner.png)
 
+## Current work
+
+**Revision and refinement (修改调整阶段)** · 2026-12-20 · [Code revision `b21f46f`](https://github.com/MASKWA-DL/Multimodal-News-Fact-Checker/commit/b21f46f46d4b0a72132fcdebb3709c755e90c970)
+
+The current revision adds follow-up searches for disputed facts, improves image search and filters known fact-checks before summarization. All 28 offline tests passed. The web demo awaits sign-off. The 200-example evaluation has yet to run.
+
+[Run locally](code/README.md) · [Implementation](架构与流程实现.md) · [Project plan](plan.md) · [Integration tests and limitations](测试/API联调与图片检索复测-2026-12-19.md)
+
 # Project Background
 
 The rapid growth of the internet and social media has changed how news is published and shared. Alongside traditional news websites, news now circulates through short video platforms, social networks, and online communities. Combining text and images makes stories more vivid, while reposting, commenting, and editing allow information to reach large audiences quickly.
@@ -25,6 +33,7 @@ Each round starts with a plan based on the claim, earlier evidence and the lates
 | Orchestrator | Wires all components together and exposes the entry points | `fact_checker.py` |
 | Planner | Decides which actions the next round should perform, and why | `planner.py` |
 | Executor | Routes actions to the matching tools, then collects results and summaries | `actor.py`, `tool.py` |
+| Source filter | Checks URLs, redirects, page metadata and cached results for known fact-checks and explicit republications | `source_filter.py`, `remote_search_api.py` |
 | Evidence checker | Screens individual sources before summarization | `evidence_checker.py` |
 | Developer | Synthesizes the current round's findings | `procedure.py` |
 | Conflict checker | Compares accepted sources and rechecks disputed facts against new material | `conflict_checker.py` |
@@ -39,7 +48,8 @@ for round in 1..max_rounds:
     actions = Planner(doc, previous_feedback)
     if actions:
         for action in actions:
-            retrieve, screen and summarize the results
+            retrieve candidates and filter known fact-checks
+            screen remaining sources and summarize retained evidence
         add evidence and synthesize this round once
     conflicts = ConflictChecker(doc)
     verdict, feedback = Judge(doc, conflicts)
@@ -55,5 +65,5 @@ Otherwise, justify the verdict and publish the report.
 
 Two properties matter when planning further work:
 
-- **Cost is multiplicative.** One search action triggers one summary per retrieved source plus one aggregation step, and the loop multiplies that by the number of rounds. The three knobs that control it — maximum rounds, results per action, maximum result length — are configuration rather than code.
+- **Cost varies by round.** The number of actions, retained sources and follow-up rounds affects model usage. The default limit is five rounds. Each completed run records usage in `stats.json`. Search fees are billed separately.
 - **Tools define the ceiling of what the model may do.** The available action set is the intersection of *what the installed tools offer* and *what the configuration allows*. A tool that is not installed cannot be used, even if the model asks for it.
