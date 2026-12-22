@@ -2,9 +2,9 @@
 
 ## Current work
 
-**Revision and refinement (修改调整阶段)** · 2026-12-20 · [Code revision `b21f46f`](https://github.com/MASKWA-DL/Multimodal-News-Fact-Checker/commit/b21f46f46d4b0a72132fcdebb3709c755e90c970)
+**Revision and refinement (修改调整阶段)** · 2026-12-22 · [Fix summary](测试/修改调整阶段问题修复记录.md) · [Independent retest](测试/修改调整阶段复测报告.md)
 
-The current revision adds follow-up searches for disputed facts, improves image search and filters known fact-checks before summarization. All 28 offline tests passed. The web demo awaits sign-off. The 200-example evaluation has yet to run.
+The system checks accepted sources for conflicts even when other results in the same batch are rejected. All 33 project tests and 28 independent tests passed offline. The sample image no longer triggers an unclosed-file warning. The web demo awaits sign-off. The 200-example evaluation has yet to run.
 
 [Run locally](code/README.md) · [Implementation](架构与流程实现.md) · [Project plan](plan.md) · [Integration tests and limitations](测试/API联调与图片检索复测-2026-12-19.md)
 
