@@ -59,14 +59,13 @@ class Image(Medium):
         if pillow_image is not None:
             self.image = pillow_image
         else:
-            # Pillow opens images lazily, so actual image read only happens when accessing the image
+            # Detach the decoded pixels before closing Pillow's lazy file handle.
             try:
-                pillow_image = pillow_open(self.path_to_file)
-                pillow_image = self._ensure_rgb_mode(pillow_image)
+                with pillow_open(self.path_to_file) as opened:
+                    self.image = opened.convert("RGB")
             except Exception as e:
                 raise InputError(
                     f"Input error: cannot read image '{self.path_to_file}': {e}") from e
-            self.image = pillow_image
 
     def _ensure_rgb_mode(self, pillow_image: PillowImage) -> PillowImage:
         """Turns any kind of image (incl. PNGs) into RGB mode which is JPEG-saveable."""

@@ -17,7 +17,9 @@ from factcheck.tools.search.common import SearchResult, WebSearch
 from factcheck.tools.search.searcher import Searcher
 from factcheck.tools.search.query_serper import SerperAPI
 from factcheck.tools.search.serper_lens import SerperLensAPI
-from factcheck.tools.search.source_filter import ExcludedSource, checked_get, is_fact_checking_site
+from factcheck.tools.search.source_filter import (
+    ExcludedSource, check_url, checked_get, is_fact_checking_site, is_redirector,
+)
 
 WRAPPER = "https://www.google.com/goto?url=opaque&gsessionid=private"
 BLOCKED = "https://www.snopes.com/fact-check/snow/"
@@ -49,6 +51,24 @@ class SourceFilterTest(unittest.TestCase):
             self.addCleanup(override.stop)
         self.api = SerperAPI()
         self.query = TextQuery(text="snow", limit=3)
+
+    def test_regional_google_redirects_are_checked_before_fetch_and_on_cache_hits(self):
+        for host in ("www.google.co.uk", "google.de", "www.google.com.hk", "google.co.jp",
+                     "google.cat", "WWW.GOOGLE.CAT."):
+            with self.subTest(host=host):
+                wrapper = f"https://{host}/url?q=https%3A%2F%2Fwww.snopes.com%2Ffact-check%2Fx"
+                with self.assertRaises(ExcludedSource) as caught:
+                    check_url(wrapper)
+                self.assertEqual(caught.exception.url, "https://www.snopes.com/fact-check/x")
+                cached = SearchResult([WebSource(ARTICLE, wrapper, "cached"), WebSource(ARTICLE, NEWS, "news")])
+                self.assertEqual([s.url for s in self.api._screen(cached).sources], [NEWS])
+                with self.assertRaises(ExcludedSource):
+                    check_url(f"https://{host}/imgres?url=opaque", final=True)
+        for host in ("notgoogle.co.uk", "google.co.uk.example.org", "google.example.com",
+                     "google.io", "www.google.io", "google.cat.example.org"):
+            url = f"https://{host}/url?q=test"
+            self.assertFalse(is_redirector(url), host)
+            check_url(url, final=True)
 
     def test_domain_and_news_section_boundaries(self):
         for url in (BLOCKED, "https://Sub.SNoPes.com.:443/abc", "https://FACTCHECK.AFP.COM/news",

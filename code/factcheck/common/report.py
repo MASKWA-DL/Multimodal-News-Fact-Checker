@@ -232,8 +232,8 @@ class Report:
     def has_accepted_evidence(self) -> bool:
         """True if at least one usable source survived the quality gate.
 
-        Sources marked ``pending`` still count: they were kept because a check could not
-        be completed, not because they were found to be bad."""
+        For graded search results, a summary and at least one ``accepted`` source
+        are required. Pending sources are leads for follow-up searches only."""
         for block in self.record:
             if not isinstance(block, EvidenceBlock):
                 continue
@@ -306,7 +306,8 @@ class Report:
         if source.suffix.lower() not in {".jpg", ".jpeg", ".png", ".gif", ".bmp"}:
             try:
                 converted = media_dir / f"{source.stem}.jpg"
-                pillow_open(source).convert("RGB").save(converted, "JPEG", quality=92)
+                with pillow_open(source) as image:
+                    image.convert("RGB").save(converted, "JPEG", quality=92)
                 return converted.name
             except Exception as e:
                 print(f"Warning: could not convert '{source}' to JPEG: {e}")

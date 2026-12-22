@@ -53,10 +53,29 @@ def is_fact_checking_site(url: str) -> bool:
     return False
 
 
+# Offline snapshot of https://www.google.com/supported_domains (2026-12-21).
+# Only search domains and their www aliases handle these redirect paths.
+_GOOGLE_SEARCH_DOMAINS = frozenset(
+    "google." + suffix for suffix in """
+    ad ae al am as at az ba be bf bg bi bj bs bt by ca cat cd cf cg ch ci cl cm cn co.ao
+    co.bw co.ck co.cr co.id co.il co.in co.jp co.ke co.kr co.ls co.ma co.mz co.nz co.th
+    co.tz co.ug co.uk co.uz co.ve co.vi co.za co.zm co.zw com com.af com.ag com.ar com.au
+    com.bd com.bh com.bn com.bo com.br com.bz com.co com.cu com.cy com.do com.ec com.eg
+    com.et com.fj com.gh com.gi com.gt com.hk com.jm com.kh com.kw com.lb com.ly com.mm
+    com.mt com.mx com.my com.na com.ng com.ni com.np com.om com.pa com.pe com.pg com.ph
+    com.pk com.pr com.py com.qa com.sa com.sb com.sg com.sl com.sv com.tj com.tr com.tw
+    com.ua com.uy com.vc com.vn cv cz de dj dk dm dz ee es fi fm fr ga ge gg gl gm gr gy hn
+    hr ht hu ie im iq is it je jo kg ki kz la li lk lt lu lv md me mg mk ml mn mu mv mw ne
+    nl no nr nu pl pn ps pt ro rs ru rw sc se sh si sk sm sn so sr st td tg tl tm tn to tt
+    vu ws
+    """.split()
+)
+
+
 def is_redirector(url: str) -> bool:
     parts = urlsplit(url)
-    host = (parts.hostname or "").lower().rstrip(".")
-    return (host in {"google.com", "www.google.com"} and
+    host = unquote(parts.hostname or "").lower().rstrip(".")
+    return (host.removeprefix("www.") in _GOOGLE_SEARCH_DOMAINS and
             parts.path.lower().rstrip("/") in {"/goto", "/url", "/imgres"})
 
 

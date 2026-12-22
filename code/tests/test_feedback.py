@@ -10,6 +10,7 @@ from factcheck.common import Label
 from factcheck.common.errors import VerificationError
 from factcheck.common.misc import WebSource
 from factcheck.fact_checker import FactChecker
+from factcheck.modules.conflict_checker import ConflictChecker
 from factcheck.tools.search.common import SearchResult, WebSearch
 from factcheck.tools.search.searcher import Searcher
 
@@ -18,6 +19,8 @@ SOURCE_TEXT = [
     "An eyewitness says the photograph was taken beside the station in December 2016.",
     "The editor dates this picture to the January 2023 blizzard in the mountains.",
     "The photographer's original dated archive shows the snow shot in 2016. The editor corrected the year.",
+    "too short",
+    "An eyewitness says the photograph was taken beside the station in December 2023.",
 ]
 
 
@@ -63,6 +66,40 @@ class FeedbackTest(unittest.TestCase):
                 report, _ = checker.verify_claim(["This photo shows the 2023 snowfall."])
             self.events = [json.loads(line) for line in path.read_text("utf8").splitlines()]
         return report
+
+    def test_mixed_batch_does_not_hide_a_conflict(self):
+        for second in ([1], [1, 3], [3, 1, 1]):
+            with self.subTest(second=second):
+                report = self.verify([[0], second], ["not enough information", "supported"],
+                                     checks=["1, 2"], limit=2)
+                self.assertEqual(report.verdict, Label.NEI)
+                self.assertEqual(report.rounds[-1]["comparable_sources"], 2)
+                self.assertEqual({c["url"] for c in report.conflicts},
+                                 {"https://example.org/0", "https://example.org/1"})
+                self.assertEqual(sum(p.name == "ConflictPrompt" for p in self.prompts), 1)
+                quality = [e for e in self.events if e["agent"] == "quality" and e["event"] == "end"][-1]
+                self.assertEqual((quality["status"], quality["kept"], quality["accepted"]),
+                                 ("accepted", 1, 1))
+                self.assertEqual(len(report.to_result()["dropped_sources"]), len(second) - 1)
+
+    def test_conflict_pool_uses_individual_verdicts_even_with_old_batch_status(self):
+        report = self.verify([[0, 4, 3, 1]], ["supported"], checks=["NONE"], limit=1)
+        evidence = next(e for block in report.record for e in getattr(block, "evidences", []))
+        self.assertEqual(evidence.quality.status, "pending")
+        self.assertEqual([v.status for v in evidence.quality.source_verdicts],
+                         ["accepted", "pending", "excluded", "accepted"])
+        evidence.quality.status = "excluded"  # Old mixed batches could carry this status.
+        pool = ConflictChecker()._accepted_sources(report)
+        self.assertEqual([entry["entry_id"] for entry in pool], ["1:1", "1:4"])
+        evidence.raw.sources[1].quality_entry_id = "unknown"
+        self.assertEqual(ConflictChecker()._accepted_sources(report), pool)
+
+    def test_all_dropped_batch_does_not_supply_evidence(self):
+        report = self.verify([[3]], ["supported"], limit=1)
+        self.assertFalse(report.has_accepted_evidence())
+        self.assertEqual(report.verdict, Label.NEI)
+        quality = next(e for e in self.events if e["agent"] == "quality" and e["event"] == "end")
+        self.assertEqual((quality["status"], quality["kept"]), ("excluded", 0))
 
     def test_recheck_resolves_before_second_judgement(self):
         report = self.verify([[0, 1], [2]], ["Final Verdict: supported", "Final Verdict: miscaptioned"],

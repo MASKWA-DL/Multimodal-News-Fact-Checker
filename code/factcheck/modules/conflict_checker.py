@@ -29,14 +29,17 @@ class ConflictChecker:
         entries = []
         for block in doc.record:
             for evidence in getattr(block, "evidences", []) or []:
-                if not evidence.is_useful() or not evidence.is_accepted():
+                if not evidence.is_useful():
                     continue
                 verdicts = getattr(getattr(evidence, "quality", None), "source_verdicts", []) or []
+                # Older mixed batches could be marked excluded despite accepted entries.
+                # Only fall back to the batch flag when no individual verdicts exist.
+                if not verdicts and not evidence.is_accepted():
+                    continue
                 by_entry = {verdict.entry_id: verdict for verdict in verdicts if verdict.entry_id}
                 for source in getattr(evidence.raw, "sources", None) or []:
                     verdict = by_entry.get(getattr(source, "quality_entry_id", None))
-                    status = verdict.status if verdict is not None else "accepted"
-                    if status != "accepted":
+                    if verdicts and (verdict is None or verdict.status != "accepted"):
                         continue
                     text = strip_media_refs(getattr(source, "text", "") or "")
                     if len(text) < 40:

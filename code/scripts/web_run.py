@@ -14,7 +14,7 @@ from factcheck.fact_checker import FactChecker
 from factcheck.common import Image, logger
 from factcheck.common.errors import InputError, ModelServiceError
 from factcheck.common.events import emit
-from factcheck.common.label import run_status_zh
+from factcheck.common.label import label_zh, run_status_zh
 from factcheck.utils.publish import publish
 
 
@@ -79,7 +79,7 @@ def main() -> int:
         run_meta.update({
             "sample_id": report.sample_id,
             "verdict": report.verdict.name if report.verdict else None,
-            "verdict_zh": report.verdict.name if report.verdict else None,
+            "verdict_zh": label_zh(report.verdict),
             "actions": [str(action) for action in report.get_all_actions()],
             "report": str(output_dir / "report.md"),
         })

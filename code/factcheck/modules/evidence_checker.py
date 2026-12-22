@@ -257,15 +257,11 @@ class EvidenceChecker:
 
         result.sources = [source for source, _ in kept]
 
-        counts = {}
-        for verdict in verdicts:
-            counts[verdict.status] = counts.get(verdict.status, 0) + 1
-        for status in (STATUS_EXCLUDED, STATUS_DOWNGRADED, STATUS_PENDING):
-            if counts.get(status):
-                quality.status = status
-                break
-        if not result.sources:
+        # Dropped candidates stay in the audit trail, but do not grade the survivors.
+        if not kept:
             quality.status = STATUS_EXCLUDED
+        elif any(verdict.status == STATUS_PENDING for _, verdict in kept):
+            quality.status = STATUS_PENDING
         quality.reasons.extend(reason for verdict in verdicts for reason in verdict.reasons)
         quality.source_verdicts = verdicts
 
@@ -273,7 +269,7 @@ class EvidenceChecker:
             logger.log(f"证据质量：{len(sources) - len(result.sources)}/{len(sources)} 条来源被剔除。")
         emit("quality", "end", kept=len(result.sources), total=len(sources),
              status=quality.status, batch=batch_no, entries=[v.to_dict() for v in verdicts],
-             accepted=sum(1 for verdict in verdicts if verdict.status == "accepted"))
+             accepted=sum(verdict.status == STATUS_ACCEPTED for _, verdict in kept))
         return quality
 
     def summary(self) -> dict:

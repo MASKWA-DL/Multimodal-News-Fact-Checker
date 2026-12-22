@@ -11,17 +11,36 @@ from unittest.mock import Mock, patch
 import httpx
 import openai
 
-from factcheck.common import Label, Image, Prompt
+from factcheck.common import Claim, Label, Image, Prompt, Report
 from factcheck.common.errors import ModelServiceError
 from factcheck.common.misc import WebSource
 from factcheck.common.modeling import GPTModel, make_model
 from factcheck.fact_checker import FactChecker
 from factcheck.tools.search.common import WebSearch, SearchResult
 from factcheck.tools.search.searcher import Searcher
+from scripts import web_run
 from webapp.server import MODEL, _result_meta, _upload_name
 
 
 class ProgressTest(unittest.TestCase):
+    def test_web_metadata_and_result_use_the_same_chinese_verdict(self):
+        for label, chinese in ((Label.SUPPORTED, "有证据支持"), (Label.REFUTED, "有证据反驳"),
+                               (Label.MISCAPTIONED, "图文错配"), (Label.NEI, "证据不足")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as folder:
+                report = Report(Claim("Example claim"))
+                report.verdict = label
+                argv = ["web_run", "--run-dir", folder, "--image", "in/example/sahara.webp",
+                        "--claim", report.claim.text]
+                with patch("sys.argv", argv), patch.object(web_run, "logger"), \
+                        patch.object(web_run, "FactChecker") as checker, patch.object(report, "save_to"):
+                    checker.return_value.verify_claim.return_value = (report, {})
+                    self.assertEqual(web_run.main(), 0)
+                meta = json.loads((Path(folder) / "run_meta.json").read_text("utf8"))
+                result = json.loads((Path(folder) / "result.json").read_text("utf8"))
+                self.assertEqual(meta["verdict"], label.name)
+                self.assertEqual(meta["verdict_zh"], chinese)
+                self.assertEqual(meta["verdict_zh"], result["verdict_zh"])
+
     @patch.dict(os.environ, OPENAI_BASE_URL="https://example.invalid")
     @patch.dict("factcheck.common.modeling.api_keys", deepseek_api_key="offline-test")
     def test_deepseek_image_request(self):
