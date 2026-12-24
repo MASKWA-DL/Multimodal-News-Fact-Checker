@@ -1,12 +1,25 @@
 ![FACT CHECKER pixel art banner: a magnifying glass scanning news cards connected to evidence sources](assets/readme-pixel-banner.png)
 
-## Current work
+## Training and test results
 
-**Revision and refinement (修改调整阶段)** · 2026-12-22 · [Fix summary](测试/修改调整阶段问题修复记录.md) · [Independent retest](测试/修改调整阶段复测报告.md)
+**The system correctly classified 123 of 200 test cases (61.5%).** It produced 199 valid decisions. One unfinished case stayed in the denominator. Macro F1 was 0.577.
 
-The system checks accepted sources for conflicts even when other results in the same batch are rejected. All 33 project tests and 28 independent tests passed offline. The sample image no longer triggers an unclosed-file warning. The web demo awaits sign-off. The 200-example evaluation has yet to run.
+[训练与测试总览](测试/小样本测试与最终验收报告.md) · [训练调整与理由](ADR.md#第六章-训练集调整记录) · [测试结果](测试/测试集200条/README.md) · [样本与来源](验证样本/README.md)
 
-[Run locally](code/README.md) · [Implementation](架构与流程实现.md) · [Project plan](plan.md) · [Integration tests and limitations](测试/API联调与图片检索复测-2026-12-19.md)
+| Set | Completed | Correct | Accuracy | Macro F1 |
+|---|---:|---:|---:|---:|
+| [Training](测试/训练集100条/README.md) | 100/100 | 71/100 | 71.0% | 0.675 |
+| [Test](测试/测试集200条/README.md) | 199/200 | 123/200 | 61.5% | 0.577 |
+
+Training involved prompt and pipeline adjustments. Model weights stayed fixed. Both sets draw from AVerImaTeC, VERITE and MOCHEG using 40% miscaptioned, 20% refuted, 20% supported and 20% insufficient-evidence cases. These results describe the selected samples. Some results were visible during development.
+
+To verify the [tested files](测试/实测版本.json) and recalculate both scores, run this command from the repository root with Python 3.10 or later. It needs no API keys, images or network access.
+
+```powershell
+python -X utf8 测试/复核实验评分.py --check-code
+```
+
+[Run locally](code/README.md) · [Implementation](架构与流程实现.md) · [Design decisions](系统设计与技术选型说明.md) · [Project plan](plan.md) · [Test records](测试/测试集200条/逐条结果.csv)
 
 # Project Background
 

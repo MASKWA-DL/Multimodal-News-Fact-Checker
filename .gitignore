@@ -58,3 +58,8 @@ Desktop.ini
 *.swp
 *.swo
 *~
+
+# Local image collections and full input archives. Publish the two CSV inventories.
+/验证样本/*.zip
+/验证样本/DEFAME-200/
+/验证样本/当前实验/
