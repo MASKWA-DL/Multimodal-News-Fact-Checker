@@ -4,6 +4,7 @@ from datetime import date as Date
 from typing import Optional
 
 from factcheck.common import MultimediaSnippet, Image, Medium
+from factcheck.utils.parsing import strip_media_refs
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,8 @@ class ImageQuery(Query):
 class WebSource(MultimediaSnippet):
     """Output when searching the web or a local knowledge base."""
 
+    image_comparison: dict | None = None
+
     def __init__(self,
                  content: str | list[str | Medium],
                  url: str,
@@ -83,9 +86,15 @@ class WebSource(MultimediaSnippet):
                  summary: MultimediaSnippet = None,
                  query: Query = None,
                  rank: int = None):
-        super().__init__(content)
-        self.url = url
-        self.title = title
+        # A registry ID is local to this process. Only actual downloaded media
+        # objects may introduce references, never text from a page or API.
+        parts = content if isinstance(content, list) else [content]
+        input_ref = getattr(getattr(query, "image", None), "reference", None)
+        super().__init__([part if isinstance(part, Medium) else strip_media_refs(part or "")
+                          for part in parts
+                          if not isinstance(part, Medium) or part.reference != input_ref])
+        self.url = strip_media_refs(url or "")
+        self.title = strip_media_refs(title or "")
         self.date = date
         self.summary = summary
         self.query = query
@@ -95,10 +104,7 @@ class WebSource(MultimediaSnippet):
         """Returns true if the summary contains information helpful for the fact-check."""
         if self.summary is None:
             return None
-        elif self.summary.text == "":
-            return False
-        else:
-            return "NONE" not in self.summary.text
+        return self.summary.text.strip().upper() not in ("", "NONE")
 
     def __str__(self):
         """Differentiates between direct citation (original text) and

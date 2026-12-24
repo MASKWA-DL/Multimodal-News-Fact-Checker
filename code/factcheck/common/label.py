@@ -13,24 +13,25 @@ class Label(Enum):
 
 
 DEFAULT_LABEL_DEFINITIONS = {
-    Label.SUPPORTED: "The knowledge from the fact-check supports or at least strongly implies the Claim. "
-                     "Mere plausibility is not enough for this decision.",
+    Label.SUPPORTED: "Evidence supports the material assertions, including the link to the depicted subject "
+                     "when the claim attributes this image to a specific subject or event. Evidence that a "
+                     "similar event happened somewhere is insufficient.",
     Label.NEI: "The fact-check does not contain sufficient information to come to a conclusion. For example, "
                "there is substantial lack of evidence. In this case, state which information exactly "
                "is missing. In particular, if no RESULTS or sources are available, pick this decision.",
-    Label.REFUTED: "The knowledge from the fact-check clearly refutes the Claim. The mere absence or lack of "
-                   "supporting evidence is not enough reason for being refuted (argument from ignorance).",
+    Label.REFUTED: "Evidence contradicts a factual assertion independent of the image's identity or context, "
+                   "such as a policy, statistic, intention or an allegation about a correctly depicted event. "
+                   "Lack of support alone is insufficient.",
     Label.CONFLICTING: "The knowledge from the fact-check contains conflicting evidence from multiple "
                        "RELIABLE sources. Even trying to resolve the conflicting sources through additional "
                        "investigation was not successful.",
     Label.OUT_OF_CONTEXT: "The image is used out of context. This means that while the caption may be factually"
                           "correct, the image does not relate to the caption or is used in a misleading way to "
                           "convey a false narrative.",
-    Label.MISCAPTIONED: "The image itself is genuine, but it does not show what the claim states: it was taken "
-                        "at a different time, in a different place, or during a different event, so the claim "
-                        "misleads about the picture's context. Prefer this label over 'refuted' when the evidence "
-                        "shows the picture is real but mismatched with the claim's time, place or event. State "
-                        "which mismatch the evidence proves.",
+    Label.MISCAPTIONED: "Evidence identifies the pictured subject or its context and contradicts the caption. "
+                        "This includes a wrong person, object, provenance, place, time, event, or explanation "
+                        "of the visible scene. Prefer this specific label when the error is the attribution "
+                        "of the photo, even if the caption is also false as written.",
 }
 
 # Chinese names used in reports and the structured result (per 规约.md's verdict table).

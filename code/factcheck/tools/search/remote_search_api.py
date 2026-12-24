@@ -1,7 +1,10 @@
 import io
+from copy import copy
 import os
 import pickle
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
 import time
@@ -23,6 +26,10 @@ from factcheck.tools.search.common import SearchResult
 from factcheck.utils.parsing import md, get_markdown_hyperlinks, is_image_url, get_domain, strip_media_refs
 
 MAX_MEDIA_PER_PAGE = 32  # Any media URLs in a webpage exceeding this limit will be ignored.
+MAX_PAGE_BYTES = 16 * 1024 * 1024
+MAX_PAGE_CHARS = 48_000  # Before keyword selection and the prompt's smaller budget.
+MAX_DOWNLOAD_SECONDS = 15
+PDF_WORKER = Path(__file__).with_name("_pdf_text.py")
 
 # These sites don't allow bot access/scraping. Must use a
 # proprietary API or a different way to access them.
@@ -69,6 +76,7 @@ unscrapable_urls = [
 class RemoteSearchAPI(SearchAPI):
     # TODO: Rewrite this for parallel access (maybe SQLite?)
     is_local = False
+    cache_version = "v1"
 
     def __init__(self,
                  activate_cache: bool = True,
@@ -78,7 +86,7 @@ class RemoteSearchAPI(SearchAPI):
         self.max_search_results = max_search_results
         self.search_cached_first = activate_cache
         # Pre-filter caches cannot prove which URL supplied a page.
-        self.cache_file_name = f"{self.name}_filtered_v1_cache.pckl"
+        self.cache_file_name = f"{self.name}_filtered_{self.cache_version}_cache.pckl"
         self.exclusions = []
         self.path_to_cache = os.path.join(Path(temp_dir) / self.cache_file_name)
         self.cache_hit = 0
@@ -140,14 +148,22 @@ class RemoteSearchAPI(SearchAPI):
             except ExcludedSource as error:
                 self.record_exclusion(source.url, error)
             else:
-                kept.append(source)
+                # Older on-disk results may contain a PDF decoded as HTML.
+                # Never pass those strings through tokenisation on cache replay.
+                if not source.text.lstrip().startswith("%PDF-"):
+                    safe = copy(source)
+                    safe.text = postprocess_scraped(source.text)
+                    kept.append(safe)
         result.sources = kept
         return result
 
     def search(self, query: Query) -> SearchResult:
         # Try to load from cache
         if self.search_cached_first:
-            cache_results = self._screen(self.search_cache(query))
+            cached = self.search_cache(query)
+            # Replaying a query must not clear IDs or summaries in the
+            # evidence already recorded for a previous round.
+            cache_results = self._screen(copy(cached))
             if cache_results and not cache_results.sources:
                 cache_results = None
             # Legacy image entries contain only an obsolete media ID. Re-fetch
@@ -160,12 +176,19 @@ class RemoteSearchAPI(SearchAPI):
                 #debug_list = [source.summary.text for source in cache_results.sources]
                 #if any(debug_list):
                 #    print(debug_list)
+                cache_results.sources = [copy(source) for source in cache_results.sources]
                 for websource in cache_results.sources:
+                    websource.query = query
+                    if query.search_type in {"images", "search"}:
+                        # The cache key is a text query, not a specific claim photo.
+                        websource.image_comparison = None
+                        websource.compared_input = None
                     websource.summary = None # to ensure no summaries are taken from the cache
                     # Media references stored in cached texts belong to an earlier run and
                     # may now point at unrelated or missing files, so drop them.
                     websource.text = strip_media_refs(websource.text)
                     websource.title = strip_media_refs(websource.title)
+                    websource.url = strip_media_refs(websource.url)
                 return cache_results
 
         # Run actual search
@@ -200,7 +223,116 @@ def scrape(url: str, *, for_evidence: bool = True) -> Optional[MultimediaSnippet
             raise ExcludedSource(url, "无法确认跳转后的实际来源")
         if scraped:
             check_content(url, str(scraped))
-    return scraped if scraped and is_relevant_content(str(scraped)) else None
+    # A short, explicitly captioned archive entry can be more useful than
+    # several pages of navigation. Keep the normal minimum for other HTML.
+    minimum = 40 if getattr(scraped, "is_pdf", False) or getattr(scraped, "has_caption", False) else 500
+    return scraped if scraped and is_relevant_content(str(scraped), minimum) else None
+
+
+def _story_root(soup):
+    """Select text and figures together. A first <article> may just be a teaser."""
+    articles = soup.find_all("article", limit=64)
+    if not articles:
+        return soup
+
+    def body_length(tag):
+        # A thumbnail, a headline link and a byline can produce hundreds of
+        # Markdown characters while containing almost no actual reporting.
+        visible = len(tag.get_text(strip=True))
+        return visible - sum(len(link.get_text(strip=True)) for link in tag.find_all("a"))
+
+    def rank(tag):
+        if tag.find_parent(["aside", "nav", "footer", "header"]):
+            return None
+        length = body_length(tag)
+        if length < 40 and not tag.find("figcaption"):
+            return None
+        primary = tag.find_parent("main") is not None
+        marked = ("articleBody" in str(tag.get("itemprop", ""))
+                  or tag.select_one('[itemprop~="articleBody"]') is not None)
+        return marked, primary, bool(tag.h1), length
+
+    candidates = [(score, node) for node in articles if (score := rank(node)) is not None]
+    if candidates:
+        body = max(candidates, key=lambda pair: pair[0])[1]
+    else:
+        # Some publishers reserve article tags for recommendations.
+        body = soup.select_one('[itemprop~="articleBody"]') or soup.main or soup.body or soup
+    # Do not mix a related post's photos with the selected story. Keep
+    # substantive embedded reports, including galleries and live updates.
+    for card in body.find_all("article"):
+        if card.parent and rank(card) is None:
+            card.decompose()
+    return body if body_length(body) >= 40 or body.find("figcaption") else None
+
+
+def _article_photos(soup, url, article=None):
+    """Return at most two publisher images. A social preview has no verified caption."""
+    candidates = []
+    seen = set()
+
+    def add(src, caption=""):
+        if not isinstance(src, str) or not src or len(src) > 2048:
+            return
+        try:
+            target = urljoin(url, src.strip())
+            check_url(target, final=True)
+        except (ValueError, ExcludedSource):
+            return
+        if target in seen or re.search(r"(?:^|[/_.-])(?:logo|avatar|favicon|pixel|icon)(?:$|[/_.-])", target, re.I):
+            return
+        seen.add(target)
+        candidates.append((target, strip_media_refs(caption)[:400]))
+
+    if article is None:
+        article = _story_root(soup)
+    if article is None:
+        return []
+    for figure in article.find_all("figure", limit=6):
+        images = figure.find_all("img", limit=2)
+        if len(images) != 1 or not figure.figcaption:
+            continue
+        pic = images[0]
+        add(pic.get("data-src") or pic.get("src"), figure.figcaption.get_text(" ", strip=True))
+        if len(candidates) == 2:
+            return candidates
+    cover = soup.select_one('meta[property="og:image"][content], meta[name="twitter:image"][content]')
+    if cover:
+        add(cover.get("content"))
+    return candidates
+
+
+def _read_page(page: requests.Response) -> bytes:
+    """Limit decoded bytes as well as declared length, including chunked responses."""
+    if int(page.headers.get("Content-Length") or 0) > MAX_PAGE_BYTES:
+        return b""
+    deadline = time.monotonic() + MAX_DOWNLOAD_SECONDS
+    data = bytearray()
+    for chunk in page.iter_content(64 * 1024):
+        if len(data) + len(chunk) > MAX_PAGE_BYTES or time.monotonic() > deadline:
+            return b""
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _pdf_snippet(content: bytes, url: str, for_evidence: bool) -> Optional[MultimediaSnippet]:
+    try:
+        proc = subprocess.run([sys.executable, "-I", str(PDF_WORKER)], input=content,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=6, check=True)
+    except (subprocess.SubprocessError, OSError):
+        logger.info("PDF extraction failed or timed out.")
+        return None
+    text = strip_media_refs(proc.stdout.decode("utf8", errors="replace"))
+    if for_evidence:
+        check_content(url, text)
+    text = postprocess_scraped(text)
+    if not text:
+        return None
+    snippet = MultimediaSnippet(text)
+    snippet.source_url = url
+    snippet.is_pdf = True
+    return snippet
 
 
 def scrape_naive(url: str, *, for_evidence: bool = True) -> Optional[MultimediaSnippet]:
@@ -211,17 +343,21 @@ def scrape_naive(url: str, *, for_evidence: bool = True) -> Optional[MultimediaS
     }
     try:
         get = checked_get if for_evidence else requests.get
-        page = get(url, headers=headers, timeout=5)
-
-        # Handle any request errors
-        if page.status_code == 403:
-            logger.info(f"Forbidden URL: {url}")
+        with get(url, headers=headers, timeout=5, stream=True) as page:
+            if page.status_code in (403, 404):
+                return None
+            page.raise_for_status()
+            mime = page.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+            content = _read_page(page)
+        if not content:
             return None
-        elif page.status_code == 404:
+        if mime in ("application/pdf", "application/x-pdf") or content[:1024].lstrip().startswith(b"%PDF-"):
+            return _pdf_snippet(content, page.url or url, for_evidence)
+        if mime and not (mime.startswith("text/") or mime in ("application/xhtml+xml", "application/xml")):
             return None
-        page.raise_for_status()
-
-        soup = BeautifulSoup(page.content, 'html.parser')
+        if b"\x00" in content[:1024] and not content.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return None
+        soup = BeautifulSoup(content, 'html.parser')
         if for_evidence:
             for tag in soup.select('link[rel~="canonical"][href], meta[property="og:url"][content]'):
                 check_url(urljoin(page.url, tag.get("href") or tag.get("content")), final=True)
@@ -230,14 +366,21 @@ def scrape_naive(url: str, *, for_evidence: bool = True) -> Optional[MultimediaS
                     raise ExcludedSource(page.url, "页面声明了 ClaimReview 事实核查类型")
             if soup.title:
                 check_content(page.url, soup.title.get_text())
-        if soup.article:
-            # News articles often use the <article> tag to mark article contents
-            soup = soup.article
+        for tag in soup.select("script, style, svg, template"):
+            tag.decompose()
+        article = _story_root(soup)
+        if article is None:
+            return None
+        photos = _article_photos(soup, page.url or url, article) if for_evidence else []
         # Turn soup object into a Markdown-formatted string
-        text = md(soup)
-        text = postprocess_scraped(text)
+        text = md(article)
+        if for_evidence:
+            check_content(page.url or url, text)
+        text = strip_media_refs(postprocess_scraped(text))
         snippet = MultimediaSnippet(text)
         snippet.source_url = page.url or url
+        snippet.article_photos = photos
+        snippet.has_caption = any(len(caption) >= 40 for _, caption in photos)
         return snippet
     except ExcludedSource:
         raise
@@ -253,13 +396,20 @@ def scrape_naive(url: str, *, for_evidence: bool = True) -> Optional[MultimediaS
 
 
 def postprocess_scraped(text: str) -> str:
+    # Remove oversized embedded blobs and pathological runs of punctuation
+    # before they reach the tokenizer. Retain adjacent article paragraphs.
+    if text.lstrip().startswith("%PDF-"):
+        return ""
+    text = re.sub(r"([^\w\s])\1{31,}", r"\1", text)
+    # Only target ASCII blobs. Chinese and Japanese prose may be unspaced.
+    text = re.sub(r"(?<![!-~])[!-~]{2049,}", " ", text)
     # Remove any excess whitespaces
     text = re.sub(r' {2,}', ' ', text)
 
     # remove any excess newlines
     text = re.sub(r'(\n *){3,}', '\n\n', text)
 
-    return text
+    return text[:MAX_PAGE_CHARS]
 
 
 def scrape_firecrawl(url: str, *, for_evidence: bool = True) -> Optional[MultimediaSnippet]:
@@ -321,7 +471,11 @@ def scrape_firecrawl(url: str, *, for_evidence: bool = True) -> Optional[Multime
                 # sourceURL may just echo the initial URL. Resolve it independently.
                 return scrape_naive(url)
             check_content(metadata["url"], (metadata.get("title") or "") + "\n" + text)
+        text = postprocess_scraped(text)
+        if not text:
+            return None
         snippet = _resolve_media_hyperlinks(text)
+        snippet.page_markdown = text
         snippet.source_url = metadata.get("url") or url
         return snippet
     else:
@@ -337,8 +491,9 @@ def _resolve_media_hyperlinks(text: str) -> Optional[MultimediaSnippet]:
     respective Markdown hyperlinks with their proper image reference."""
     if text is None:
         return None
+    text = strip_media_refs(text)
     hyperlinks = get_markdown_hyperlinks(text)
-    media_count = 0
+    downloaded = []
     for hypertext, url in hyperlinks:
         # Check if URL is an image URL
         if not is_fact_checking_site(url) and not is_unsupported_site(url) and is_image_url(url):
@@ -351,8 +506,8 @@ def _resolve_media_hyperlinks(text: str) -> Optional[MultimediaSnippet]:
                     image = Image(pillow_image=img)  # TODO: Check for duplicates
                     # Replace the Markdown hyperlink
                     text = text.replace(f"[{hypertext}]({url})", f"{hypertext} {image.reference}")
-                    media_count += 1
-                    if media_count >= MAX_MEDIA_PER_PAGE:
+                    downloaded.append(image)
+                    if len(downloaded) >= MAX_MEDIA_PER_PAGE:
                         break
                     else:
                         continue
@@ -379,7 +534,9 @@ def _resolve_media_hyperlinks(text: str) -> Optional[MultimediaSnippet]:
                 text = text.replace(f"[{hypertext}]({url})", "")
 
         # TODO: Resolve videos and audios
-    return MultimediaSnippet(text)
+    snippet = MultimediaSnippet(text)
+    snippet.downloaded_images = downloaded
+    return snippet
 
 
 def _firecrawl_is_running():
@@ -393,20 +550,20 @@ def _firecrawl_is_running():
 
 def is_unsupported_site(url: str) -> bool:
     """Checks if the URL belongs to a known unsupported website."""
-    if (".gov" in url) or (url in unscrapable_urls):
+    if url in unscrapable_urls:
         return True
     domain = get_domain(url)
     return domain in unsupported_domains
 
 
-def is_relevant_content(content: str) -> bool:
+def is_relevant_content(content: str, min_chars: int = 500) -> bool:
     """Checks if the web scraping result contains relevant content or is blocked by a bot-catcher/paywall."""
 
     if not content:
         return False
 
-    # Check for suspiciously short content (less than 500 characters might indicate blocking)
-    if len(content.strip()) < 500:
+    # Web pages often return a small bot-block page. PDFs can be short notices.
+    if len(content.strip()) < min_chars:
         return False
 
     for keyword in block_keywords:

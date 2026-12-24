@@ -6,6 +6,7 @@ from factcheck.common.misc import WebSource
 from factcheck.modules import Judge, Actor, Planner
 from factcheck.prompts.prompts import DevelopPrompt
 from factcheck.tools import WebSearch
+from factcheck.utils.image_evidence import clean_report_text
 
 
 class Procedure(ABC):
@@ -41,6 +42,8 @@ class Procedure(ABC):
     def _develop(self, doc: Report):
         """Analyzes the currently available information and infers new insights."""
         prompt = DevelopPrompt(doc)
-        response = self.llm.generate(prompt)
+        response, removed = clean_report_text(self.llm.generate(prompt), doc)
+        if removed:
+            response += "\n关于照片相同或原始出处的说法缺少可核对的来源，不能作为裁决依据。"
         doc.add_reasoning("## Elaboration\n" + response)
         return response

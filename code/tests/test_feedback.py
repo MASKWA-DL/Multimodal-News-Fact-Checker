@@ -40,8 +40,7 @@ class FeedbackTest(unittest.TestCase):
                 return prompt.extract(next(answers))
             if prompt.name == "ConflictPrompt":
                 return prompt.extract(next(comparisons))
-            return {"EventMatchPrompt": {"flagged": []}, "SummarizeResultPrompt": "excerpt",
-                    "SummarizeSummariesPrompt": "sources", "DevelopPrompt": "analysis",
+            return {"SummarizeResultPrompt": "excerpt", "DevelopPrompt": "analysis",
                     "SummarizeDocPrompt": "summary"}[prompt.name]
 
         model = Mock(generate=Mock(side_effect=answer))
@@ -85,9 +84,9 @@ class FeedbackTest(unittest.TestCase):
     def test_conflict_pool_uses_individual_verdicts_even_with_old_batch_status(self):
         report = self.verify([[0, 4, 3, 1]], ["supported"], checks=["NONE"], limit=1)
         evidence = next(e for block in report.record for e in getattr(block, "evidences", []))
-        self.assertEqual(evidence.quality.status, "pending")
+        self.assertEqual(evidence.quality.status, "accepted")
         self.assertEqual([v.status for v in evidence.quality.source_verdicts],
-                         ["accepted", "pending", "excluded", "accepted"])
+                         ["accepted", "low_weight", "excluded", "accepted"])
         evidence.quality.status = "excluded"  # Old mixed batches could carry this status.
         pool = ConflictChecker()._accepted_sources(report)
         self.assertEqual([entry["entry_id"] for entry in pool], ["1:1", "1:4"])

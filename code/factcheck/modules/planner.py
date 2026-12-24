@@ -1,11 +1,14 @@
+import re
 from typing import Collection
 
 import pyparsing as pp
 
 from factcheck.common.action import (Action)
-from factcheck.tools import IMAGE_ACTIONS
+from factcheck.tools import IMAGE_ACTIONS, ReverseSearch
+from factcheck.tools.search.common import ImageSearch, WebSearch
 from factcheck.common import logger, Report, Model
 from factcheck.prompts.prompts import PlanPrompt
+from factcheck.utils.image_evidence import clean_report_text
 
 
 class Planner:
@@ -35,10 +38,13 @@ class Planner:
     def plan_next_actions(self, doc: Report, all_actions=False) -> (list[Action], str):
         # TODO: include image in planning
         performed_actions = doc.get_all_actions()
+        images = doc.claim.images
         new_valid_actions = []
 
         # Check if actions have been performed before adding them to valid actions
         for action_class in self.valid_actions:
+            if action_class is ReverseSearch and not images:
+                continue
             is_performed = False
             for action in performed_actions:
                 if isinstance(action, action_class):
@@ -63,11 +69,37 @@ class Planner:
                 return [], ""
 
             actions = response["actions"]
-            reasoning = response["reasoning"]
+            reasoning, _ = clean_report_text(response["reasoning"], doc)
 
             # Filter out actions that have been performed before
-            actions = [action for action in actions if type(action) in new_valid_actions
-                       and action not in performed_actions]
+            # A single-photo claim should receive a provenance check before
+            # deciding. Use only the supplied photo, even if the model names
+            # an image from a previous result. Lens enforces hosting consent.
+            filtered = []
+            if len(images) == 1 and ReverseSearch in new_valid_actions:
+                filtered.append(ReverseSearch(images[0].reference))
+            for action in actions:
+                if type(action) not in new_valid_actions or action in performed_actions:
+                    continue
+                if isinstance(action, ReverseSearch) and (
+                        any(isinstance(a, ReverseSearch) for a in filtered)
+                        or action.image.reference not in {image.reference for image in images}):
+                    continue
+                if action not in filtered:
+                    filtered.append(action)
+            # When further searches still target an unlinked photo, try a
+            # visual query once instead of repeating only web searches.
+            last = doc.rounds[-1] if doc.rounds else {}
+            if (len(images) == 1 and ImageSearch in new_valid_actions
+                    and (last.get("feedback") or {}).get("reason") == "insufficient"
+                    and (last.get("grounding") or {}).get("link") == "missing"
+                    and not any(isinstance(a, ImageSearch) for a in performed_actions + filtered)):
+                suggestion = (last["feedback"].get("next_search") or "").strip().strip('"')
+                if (4 <= len(suggestion) <= 140 and not re.search(r"https?://|[<>\r\n]", suggestion, re.I)
+                        and any(isinstance(a, WebSearch) for a in filtered)):
+                    # Keep the first text search for the factual record.
+                    filtered.append(ImageSearch(f'"{suggestion}"'))
+            actions = filtered
 
             if len(actions) > 0:
                 return actions, reasoning

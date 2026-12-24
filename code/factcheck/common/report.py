@@ -10,9 +10,11 @@ from PIL.Image import open as pillow_open
 from markdown_pdf import MarkdownPdf, Section
 
 from factcheck.common import Action, Claim, Label, Evidence
+from factcheck.common.evidence import QUALITY_LABELS
 from factcheck.common.label import label_zh, run_status_zh
 from factcheck.common.medium import media_registry
 from factcheck.utils.sample_id import compute_sample_id
+from factcheck.utils.image_evidence import adjacent_photo_text, comparison_note
 
 
 @dataclass
@@ -49,15 +51,14 @@ class EvidenceBlock:
         graded = [e for e in self.evidences if e.quality is not None]
         if not graded:
             return ""
-        counts = {"accepted": 0, "pending": 0, "downgraded": 0, "excluded": 0}
+        counts = dict.fromkeys(QUALITY_LABELS, 0)
         reasons = []
         for evidence in graded:
             for verdict in getattr(evidence.quality, "source_verdicts", []) or []:
                 counts[verdict.status] = counts.get(verdict.status, 0) + 1
                 reasons.extend(verdict.reasons)
             reasons.extend(evidence.quality.reasons)
-        labels = {"accepted": "采纳", "pending": "待核实", "downgraded": "降级", "excluded": "排除"}
-        parts = [f"{labels[status]} {count}" for status, count in counts.items() if count]
+        parts = [f"{QUALITY_LABELS.get(status, status)} {count}" for status, count in counts.items() if count]
         total = sum(counts.values())
         note = (f"\n\n> 证据质量检查：共 {total} 条来源（" + "、".join(parts)
                 + f"），检索批次 {len(graded)} 次。")
@@ -137,6 +138,7 @@ class Report:
                         "title": source.title,
                         "date": source.date.isoformat() if source.date else None,
                         "summary": source.summary.text if source.summary else None,
+                        "image_comparison": source.image_comparison,
                         "action": item.action.name,
                         "quality": verdict.to_dict() if verdict is not None else None,
                     })
@@ -174,7 +176,7 @@ class Report:
 
     def get_evidence_quality(self) -> dict:
         """Aggregates the per-source verdicts; batches and sources are counted apart."""
-        counts = {"accepted": 0, "pending": 0, "downgraded": 0, "excluded": 0}
+        counts = dict.fromkeys(QUALITY_LABELS, 0)
         reasons, batches, empty_batches = [], 0, 0
         for block in self.record:
             if not isinstance(block, EvidenceBlock):
@@ -215,8 +217,6 @@ class Report:
                         counts[evidence.quality.status] = counts.get(evidence.quality.status, 0) + 1
         if self.verdict == Label.NEI:
             issues.append("核验正常完成，但有效证据不足以支持或反驳该主张")
-        if counts.get("pending"):
-            issues.append(f"{counts['pending']} 条来源的检查未能完成，未计入已核实证据")
         if counts.get("excluded"):
             issues.append(f"{counts['excluded']} 条来源被剔除，原因见报告的来源明细")
         if self.conflicts:
@@ -226,14 +226,42 @@ class Report:
         if self.tool_failures:
             issues.append(f"本次有 {self.tool_failures} 次检索调用失败")
         if quality.get("batches") and not counts.get("accepted"):
-            issues.append("没有任何来源通过证据质量检查")
+            issues.append("缺少可独立支撑结论的证据" if counts.get("low_weight") else "没有任何来源通过证据质量检查")
         return issues
+
+    def decision_sources(self) -> dict:
+        """Stable source ids for this claim. Never identify evidence by URL alone."""
+        refs = {image.reference for image in self.claim.images}
+        sources = {}
+        for block in self.record:
+            if not isinstance(block, EvidenceBlock):
+                continue
+            for evidence in block.evidences:
+                if not evidence.is_useful():
+                    continue
+                grades = {v.entry_id: v.status for v in getattr(evidence.quality, "source_verdicts", ())
+                          if v.entry_id}
+                for source in getattr(evidence.raw, "sources", ()):
+                    key = getattr(source, "quality_entry_id", None)
+                    grade = grades.get(key)
+                    if grade not in {"accepted", "low_weight"} or not source.is_relevant():
+                        continue
+                    photo = getattr(source.query, "image", None)
+                    ref = getattr(photo, "reference", None) or getattr(source, "compared_input", None)
+                    comparison = (source.image_comparison or {}) if ref in refs else {}
+                    nearby = adjacent_photo_text(source.text, comparison) if grade == "accepted" else ""
+                    sources[key] = dict(url=source.url, title=source.title, quality=grade,
+                                        action=evidence.action.name, summary=source.summary.text,
+                                        adjacent_text=nearby,
+                                        image=comparison.get("status", "not_checked"),
+                                        figure_caption=comparison.get("figure_caption", ""))
+        return sources
 
     def has_accepted_evidence(self) -> bool:
         """True if at least one usable source survived the quality gate.
 
         For graded search results, a summary and at least one ``accepted`` source
-        are required. Pending sources are leads for follow-up searches only."""
+        are required. Low-weight sources provide background only."""
         for block in self.record:
             if not isinstance(block, EvidenceBlock):
                 continue
@@ -246,8 +274,10 @@ class Report:
                 if not verdicts:
                     return True  # result without sources, e.g. a non-search tool
                 # Only sources that passed every check may support a definite verdict;
-                # "pending" sources are kept for further searches but are not proof.
-                if any(verdict.status == "accepted" for verdict in verdicts):
+                # Low-weight sources cannot supply the summary for another source.
+                accepted = {v.entry_id for v in verdicts if v.status == "accepted" and v.entry_id}
+                if any(getattr(s, "quality_entry_id", None) in accepted and s.is_relevant()
+                       for s in getattr(evidence.raw, "sources", ())):
                     return True
         return False
 
@@ -294,6 +324,16 @@ class Report:
         # Save a rendered PDF
         pdf = MarkdownPdf(toc_level=0)
         pdf.add_section(Section(report_str, toc=False, root=directory.as_posix()))
+
+        # Quoted pages can include links such as "Skip to content" whose
+        # destinations exist only on the original site. PyMuPDF rejects the
+        # entire report for one dangling anchor. Keep the rendered text,
+        # working internal links and external URLs, including URL fragments.
+        positions = getattr(pdf, "hrefs", ())
+        anchors = {pos.id for pos in positions if pos.open_close & 1 and pos.id}
+        for pos in positions:
+            if (pos.href or "").startswith("#") and pos.href[1:] not in anchors:
+                pos.href = None
 
         pdf.meta["title"] = "Fact-Check Report"
         pdf.save(directory / "report.pdf")
@@ -361,11 +401,14 @@ class Report:
                 for source in getattr(evidence.raw, "sources", None) or []:
                     verdict = by_entry.get(getattr(source, "quality_entry_id", None))
                     status = verdict.status if verdict else "accepted"
-                    kept_lines.append(f"- [{status}] {source.url}")
+                    kept_lines.append(f"- [{QUALITY_LABELS.get(status, status)}] {source.url}")
+                    if source.image_comparison:
+                        kept_lines.append("  - " + comparison_note(source.image_comparison))
                 for verdict in verdicts:
                     if verdict.status in ("excluded", "downgraded"):
                         reason = verdict.reasons[0] if verdict.reasons else ""
-                        dropped_lines.append(f"- [{verdict.status}] {verdict.url} {reason}".strip())
+                        label = QUALITY_LABELS.get(verdict.status, verdict.status)
+                        dropped_lines.append(f"- [{label}] {verdict.url} {reason}".strip())
         if not kept_lines and not dropped_lines:
             return ""
         lines = ["\n\n## 来源清单"] + kept_lines

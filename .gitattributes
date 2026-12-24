@@ -1,0 +1,12 @@
+# Keep regression inputs and archived predictions byte-identical across platforms.
+测试/**/*.csv -text whitespace=cr-at-eol
+测试/**/*.json -text whitespace=cr-at-eol
+验证样本/*.csv -text whitespace=cr-at-eol
+# The experiment manifest records LF file hashes for the runtime.
+code/factcheck/**/*.py text eol=lf
+code/factcheck/**/*.md text eol=lf
+code/scripts/web_run.py text eol=lf
+code/scripts/blind_worker.py text eol=lf
+code/config/available_models.csv text eol=lf
+code/config/globals.py text eol=lf
+code/config/image_host.yaml text eol=lf

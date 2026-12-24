@@ -8,8 +8,19 @@ unfinished check rather than silently treated as "no conflict".
 from factcheck.common import logger
 from factcheck.common.events import emit
 from factcheck.common.errors import ModelServiceError
-from factcheck.prompts.prompts import ConflictPrompt
-from factcheck.utils.parsing import strip_media_refs
+from factcheck.prompts.prompts import ConflictPairPrompt, ConflictPrompt
+from factcheck.utils.parsing import remove_non_symbols, strip_media_refs
+
+
+def _compact(text, limit):
+    return remove_non_symbols(strip_media_refs((text or "")[:limit * 4]))[:limit]
+
+
+def _comparison_context(entry):
+    # Keep one numbered record per source. Its summary can contain the outcome
+    # of an investigation missing from the raw page's first few sentences.
+    return (f"Candidate vs input: {entry['image_status']} | Title: {entry['title']} | "
+            f"Source summary: {entry['summary']} | Raw excerpt: {entry['text']}")
 
 
 class ConflictChecker:
@@ -39,16 +50,27 @@ class ConflictChecker:
                 by_entry = {verdict.entry_id: verdict for verdict in verdicts if verdict.entry_id}
                 for source in getattr(evidence.raw, "sources", None) or []:
                     verdict = by_entry.get(getattr(source, "quality_entry_id", None))
-                    if verdicts and (verdict is None or verdict.status != "accepted"):
+                    if verdicts and (verdict is None or verdict.status != "accepted" or not source.is_relevant()):
                         continue
                     text = strip_media_refs(getattr(source, "text", "") or "")
                     if len(text) < 40:
                         continue
+                    comparison = getattr(source, "image_comparison", None) or {}
+                    summary = getattr(getattr(source, "summary", None), "text", "") or ""
+                    # The program's comparison is separate from the publisher's account.
+                    summary = summary.split("\n图像比对 ·", 1)[0]
+                    # Galleries and corrections often identify the relevant item at the end.
+                    summary = remove_non_symbols(strip_media_refs(summary))
+                    if len(summary) > 1800:
+                        summary = summary[:900] + " […] " + summary[-895:]
                     entries.append({
                         "url": source.url,
                         "entry_id": getattr(source, "quality_entry_id", None),
                         "action": evidence.action.name,
-                        "text": text[:self.snippet_len],
+                        "text": _compact(text, self.snippet_len),
+                        "title": _compact(getattr(source, "title", ""), 140),
+                        "summary": summary,
+                        "image_status": comparison.get("status", "not_checked"),
                     })
         return entries
 
@@ -66,6 +88,10 @@ class ConflictChecker:
         pinned = [e for e in pool[:old_count] if (e["entry_id"], e["url"]) in prior_ids]
         older = [e for e in pool[:old_count] if e not in pinned]
         fresh = pool[old_count:]
+        # Keep a previously matched candidate visible when later searches
+        # produce many pages on the same topic. Keep pinned sources in place.
+        for group in (older, fresh):
+            group.sort(key=lambda e: e["image_status"] not in ("aligned", "pixel_equal"))
         # If the whole window was disputed, include one extra excerpt so a
         # follow-up can still resolve it. Otherwise keep room for an old reference.
         limit = max(self.max_sources, len(pinned) + 1)
@@ -89,37 +115,63 @@ class ConflictChecker:
             emit("conflict", "error", iteration=iteration, reason=reason)
             return previous
 
-        prompt = ConflictPrompt(claim_text or str(doc.claim), [entry["text"] for entry in entries],
-                                previous=len(pinned),
-                                new_indices=[i for i, e in enumerate(entries, 1) if e in fresh])
-        try:
-            parsed = self.llm.generate(prompt)
-        except ModelServiceError:
-            raise
-        except Exception as e:
-            logger.warning(f"Conflict check failed: {e}")
-            return incomplete(f"调用失败：{type(e).__name__}: {e}")
+        contexts = [_comparison_context(entry) for entry in entries]
+        for attempt in range(2):
+            prompt = ConflictPrompt(claim_text or str(doc.claim), contexts,
+                                    snippet_len=max(map(len, contexts)), previous=len(pinned),
+                                    new_indices=[i for i, e in enumerate(entries, 1) if e in fresh])
+            if attempt:
+                prompt.text += ("\nOne number alone is invalid. Recheck the common subject and fact. "
+                                "Return at least two distinct source numbers or NONE.")
+            try:
+                parsed = self.llm.generate(prompt)
+            except ModelServiceError:
+                raise
+            except Exception as e:
+                logger.warning(f"Conflict check failed: {e}")
+                return incomplete(f"调用失败：{type(e).__name__}: {e}")
 
-        if parsed is None:
-            return incomplete("模型没有返回可用回答")
-        data = parsed if isinstance(parsed, dict) else prompt.extract(parsed)
-        if data is None:
-            return incomplete("回答不符合格式（未给出编号或 NONE）")
+            if parsed is None:
+                return incomplete("模型没有返回可用回答")
+            data = parsed if isinstance(parsed, dict) else prompt.extract(parsed)
+            if data is None:
+                return incomplete("回答不符合格式（未给出编号或 NONE）")
 
-        indices = data.get("conflicts")
-        if (not isinstance(indices, list)
-                or any(type(i) is not int or not 1 <= i <= len(entries) for i in indices)
-                or len(set(indices)) != len(indices)):
-            return incomplete("冲突来源编号缺失、重复或越界")
+            indices = data.get("conflicts")
+            if (not isinstance(indices, list)
+                    or any(type(i) is not int or not 1 <= i <= len(entries) for i in indices)
+                    or len(set(indices)) != len(indices)):
+                return incomplete("冲突来源编号缺失、重复或越界")
+            if len(indices) != 1:
+                break
+        else:
+            return incomplete("复核仍只标出一个来源，不足以构成冲突")
+        # Before opening a dispute, check what the two sources actually say.
+        # Never let this narrow check clear an existing conflict or a larger set.
+        if not previous and len(indices) == 2 and len(doc.claim.images) == 1:
+            flagged = [entries[i - 1] for i in indices]
+            if all(entry["summary"] for entry in flagged):
+                pair = ConflictPairPrompt(claim_text or str(doc.claim), *(e["summary"] for e in flagged))
+                try:
+                    review = self.llm.generate(pair, max_attempts=1)
+                    review = pair.extract(review) if isinstance(review, str) else pair.validate(review)
+                except ModelServiceError:
+                    raise
+                except Exception as exc:
+                    logger.warning(f"Conflict pair check failed: {type(exc).__name__}")
+                    review = None
+                if not isinstance(review, dict):
+                    review = {}
+                emit("conflict", "pair_review", iteration=iteration,
+                     entries=[e["entry_id"] for e in flagged], relation=review.get("relation", "unavailable"),
+                     excerpts=review.get("quotes", []))
+                if review.get("relation") == "compatible":
+                    indices = []
         if not indices:
             # A valid NONE: the check ran and found no conflict.
             self.checked += 1
             emit("conflict", "end", iteration=iteration, conflicts=0, resolved=bool(previous))
             return []
-        # Two distinct sources are required; a single number cannot be a conflict.
-        if len(indices) < 2:
-            return incomplete("只标出一个来源，不足以构成冲突")
-
         self.checked += 1
         self.found += 1
         conflicts = []

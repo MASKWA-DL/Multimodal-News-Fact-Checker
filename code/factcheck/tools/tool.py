@@ -24,12 +24,13 @@ class Tool(ABC):
         # summary, the report or the judge.
         quality = None
         if self.evidence_checker is not None:
-            quality = self.evidence_checker.check_result(result, kwargs.get("doc"))
+            quality = self.evidence_checker.check_result(result)
         if summarize and getattr(result, "sources", None):
             emit("tool", "summarize", action=action.name, sources=len(result.sources))
         summary = self._summarize(result, **kwargs) if summarize else None
         emit("tool", "end", tool=self.name, action=action.name,
-             summary=str(summary) if summary else None, reason=getattr(result, "skip_reason", None),
+             summary=str(summary) if summary else None,
+             reason=getattr(result, "skip_reason", None) or getattr(result, "host_error", None),
              sources=len(getattr(result, "sources", []) or []),
              failed=bool(getattr(result, "failed", False)),
              skipped=bool(getattr(result, "skip_reason", None)))

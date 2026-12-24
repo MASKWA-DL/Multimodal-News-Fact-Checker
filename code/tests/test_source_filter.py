@@ -175,7 +175,6 @@ class SourceFilterTest(unittest.TestCase):
             prompts.append(str(prompt))
             return {
                 "PlanPrompt": {"actions": [WebSearch('"snow"')], "reasoning": ""},
-                "EventMatchPrompt": {"flagged": []},
                 "SummarizeResultPrompt": "Snow fell near the town.",
                 "DevelopPrompt": "The article reports snow.",
                 "JudgePrompt": {"verdict": Label.SUPPORTED, "response": "Supported by the news report."},

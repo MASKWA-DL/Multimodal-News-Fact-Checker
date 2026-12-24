@@ -92,7 +92,7 @@ class ProgressTest(unittest.TestCase):
                 return {"actions": [WebSearch('"'+next(plans)+'"')], "reasoning": "test plan"}
             if kind == "JudgePrompt":
                 return {"verdict": next(labels), "response": "test judgement"}
-            return {"EventMatchPrompt": {"flagged": []}, "SummarizeResultPrompt": "test source",
+            return {"SummarizeResultPrompt": "test source",
                     "DevelopPrompt": "test review", "ConflictPrompt": {"conflicts": [1, 2]},
                     "SummarizeDocPrompt": "test summary"}[kind]
 

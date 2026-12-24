@@ -26,7 +26,8 @@ def strip_media_refs(s: str) -> str:
     Used when replaying texts that were saved in an earlier run: their media IDs
     belong to that run's registry and may point at unrelated or missing files.
     """
-    return re.sub(MEDIA_REF_REGEX, "", s).strip()
+    # A separator prevents adjacent fragments forming a new ID after removal.
+    return re.sub(MEDIA_REF_REGEX, " ", s).strip()
 
 
 def extract_first_square_brackets(

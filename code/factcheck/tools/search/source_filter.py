@@ -1,6 +1,8 @@
 """Exclude published fact-checks before a search result reaches any model."""
 import posixpath
 import re
+import socket
+from ipaddress import ip_address
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import requests
@@ -113,10 +115,22 @@ def check_content(url: str, text: str):
         raise ExcludedSource(url, "内容包含明确的事实核查或转载结论标记")
 
 
-def checked_get(url: str, **kwargs) -> requests.Response:
+def _check_public_host(url: str):
+    parts = urlsplit(url)
+    if parts.username is not None or parts.port not in (None, 80, 443):
+        raise ExcludedSource(url, "不支持的图片地址")
+    addresses = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
+    if not addresses or any(not ip_address(addr[4][0]).is_global or ip_address(addr[4][0]).is_multicast
+                            for addr in addresses):
+        raise ExcludedSource(url, "非公网图片地址")
+
+
+def checked_get(url: str, *, public_only=False, **kwargs) -> requests.Response:
     """Validate each HTTP hop before following it, including relative locations."""
     for _ in range(6):
         check_url(url)
+        if public_only:
+            _check_public_host(url)
         response = requests.get(url, allow_redirects=False, **kwargs)
         actual = response.url if isinstance(getattr(response, "url", None), str) and response.url else url
         if response.status_code not in (301, 302, 303, 307, 308):

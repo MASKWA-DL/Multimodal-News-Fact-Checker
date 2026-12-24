@@ -6,13 +6,21 @@ from factcheck.common.action import Action
 from factcheck.common.medium import MultimediaSnippet
 
 
+QUALITY_LABELS = {
+    "accepted": "采纳",
+    "low_weight": "低权重参考",
+    "downgraded": "降级",
+    "excluded": "排除",
+}
+
+
 @dataclass
 class EvidenceQuality:
     """Result of the quality gate applied to one search result.
 
     The verdicts are stored per source, including the sources that were dropped, so the
     audit trail stays readable after filtering."""
-    status: str  # "accepted", "pending", "downgraded" or "excluded"
+    status: str  # one of QUALITY_LABELS
     checks: dict[str, Optional[bool]] = field(default_factory=dict)
     reasons: list[str] = field(default_factory=list)
     source_verdicts: list = field(default_factory=list)
@@ -26,9 +34,7 @@ class EvidenceQuality:
         }
 
     def __str__(self) -> str:
-        labels = {"accepted": "采纳", "pending": "待核实",
-                  "downgraded": "降级", "excluded": "排除"}
-        verdict = labels.get(self.status, self.status)
+        verdict = QUALITY_LABELS.get(self.status, self.status)
         reason_str = "；".join(self.reasons) if self.reasons else "无"
         return f"证据质量：{verdict}（{reason_str}）"
 

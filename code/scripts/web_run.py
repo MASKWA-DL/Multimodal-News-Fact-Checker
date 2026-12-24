@@ -5,6 +5,7 @@ passed in by the web server instead of being hard-coded.
 """
 import argparse
 import json
+import os
 import shutil
 import sys
 from datetime import datetime
@@ -36,6 +37,7 @@ def main() -> int:
         "claim_text": args.claim,
         "sample_id": None,
         "model": args.model,
+        "temporary_host": bool(os.environ.get("FACTCHECK_TEMP_IMAGE_PATH")),
         "started_at": datetime.now().isoformat(timespec="seconds"),
         "finished_at": None,
         "status": "running",

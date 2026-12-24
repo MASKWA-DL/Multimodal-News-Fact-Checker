@@ -84,7 +84,7 @@ class FactChecker:
 
         # Evidence quality gate: attached to every tool so that sources are filtered
         # before they are summarized, reported or shown to the judge.
-        self.evidence_checker = EvidenceChecker(llm=self.llm) if check_evidence_quality else None
+        self.evidence_checker = EvidenceChecker() if check_evidence_quality else None
         if self.evidence_checker is not None:
             for tool in tools:
                 tool.evidence_checker = self.evidence_checker
@@ -119,7 +119,8 @@ class FactChecker:
 
     def _initialize_tools(self, search_engines: dict[str, dict]) -> list[Tool]:
         """Loads a default collection of tools."""
-        return [Searcher(search_engines, max_result_len=self.max_result_len, llm=self.llm)]
+        # Reverse search is performed once. Inspect more than the first few reposts.
+        return [Searcher(search_engines, max_result_len=self.max_result_len, reverse_limit=10, llm=self.llm)]
 
     @staticmethod
     def _validate_claim(claim: Claim) -> None:
@@ -331,14 +332,13 @@ class FactChecker:
         emit("judge", "confirmed", verdict=label.name, previous=original_label.name,
              explanation=overriding_reason)
         # Summarize the fact-check and use the summary as justification
+        doc.verdict = label
         if label == Label.REFUSED_TO_ANSWER:
             logger.warning("The model refused to answer.")
         else:
             doc.justification = self.doc_summarizer.summarize(doc)
             logger.info(bold(f"The claim '{light_blue(str(claim.text))}' is {label.value}."))
             logger.info(f'Justification: {gray(doc.justification)}')
-        doc.verdict = label
-
         stats["Duration"] = time.time() - start
         stats["Model"] = self.llm.get_stats()
         stats["Tools"] = self.actor.get_tool_stats()

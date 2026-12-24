@@ -25,15 +25,7 @@ class ReverseSearchResult(SearchResult):
     best_guess_labels: list[str] = field(default_factory=list)
 
     def __str__(self):
-        string_repr = "Google Vision's outputs"
-        if self.entities:
-            string_repr += f"\nIdentified web entities (confidence in parenthesis):\n"
-            string_repr += "\n".join(f"{description} ({confidence * 100:.0f} %)"
-                                     for description, confidence in self.entities.items())
-        if self.best_guess_labels:
-            string_repr += (f"\nBest guess about the topic of "
-                           f"the image is {', '.join(self.best_guess_labels)}.\n Exact image matches found at:")
-        return "**Reverse Search Result** The exact image was found in the following sources:\n\n" + "\n\n".join(map(str, self.sources))
+        return "**Reverse Search Result** Possible visual matches, identity unverified:\n\n" + "\n\n".join(map(str, self.sources))
 
 
 class Search(Action):

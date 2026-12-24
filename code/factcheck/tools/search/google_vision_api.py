@@ -60,8 +60,7 @@ class GoogleVisionAPI(RemoteSearchAPI):
                 logger.log(f"Skipping unsupported website: {url}")
                 continue
 
-            title = f'Found exact image on website with title: {page.page_title}' if hasattr(page,
-                                                                                             'page_title') else "Found exact image on website"
+            title = getattr(page, "page_title", "") or "Possible visual match"
             try:
                 check_content(url, title)
                 scraped = scrape(url)
@@ -73,7 +72,7 @@ class GoogleVisionAPI(RemoteSearchAPI):
                 web_sources.append(WebSource(
                     url=getattr(scraped, "source_url", url),
                     title=title,
-                    content=str(scraped),
+                    content=[*getattr(scraped, "downloaded_images", []), str(scraped)],
                     query=query,
                     rank=len(web_sources) + 1
                 ))

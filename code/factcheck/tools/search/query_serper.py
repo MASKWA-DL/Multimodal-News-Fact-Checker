@@ -27,6 +27,7 @@ NO_RESULT_MSG = 'No good Google Search result was found'
 class SerperAPI(RemoteSearchAPI):
     """Class for querying the Google Serper API."""
     name = "google"
+    cache_version = "v3"  # Text and figures now come from the selected article.
 
     def __init__(self,
                  gl: str = 'us',
@@ -154,6 +155,7 @@ class SerperAPI(RemoteSearchAPI):
 
                 image_url = result.get("imageUrl", "")
                 title = strip_media_refs(result.get('title') or "")
+                images = []
 
                 try:
                     check_url(url)
@@ -161,11 +163,12 @@ class SerperAPI(RemoteSearchAPI):
                     if result_key == "images" and image_url:
                         check_url(image_url)
                     if result_key == "organic":
-                        text = scrape(url=url)
-                        if not text:
+                        article = scrape(url=url)
+                        if not article:
                             continue
-                        url = getattr(text, "source_url", url)
-                        text = str(text)
+                        url = getattr(article, "source_url", url)
+                        images = getattr(article, "downloaded_images", [])
+                        text = str(article)
 
                     elif result_key == "images":
                         # Serper often supplies just a title and a picture. Retrieve
@@ -181,7 +184,7 @@ class SerperAPI(RemoteSearchAPI):
                                 with PillowImage.open(BytesIO(image_response.content)) as picture:
                                     picture.thumbnail((1280, 1280))
                                     image = Image(pillow_image=picture.convert("RGB"))
-                                text = f"{image.reference}\n{text}"
+                                images = [image]
                             except (requests.RequestException, OSError, ValueError, PillowImage.DecompressionBombError) as e:
                                 logger.warning(f"Failed to download or open image: {type(e).__name__}")
                 except ExcludedSource as error:
@@ -192,7 +195,13 @@ class SerperAPI(RemoteSearchAPI):
                     result_date = datetime.strptime(result['date'], "%b %d, %Y").date()
                 except (ValueError, KeyError, TypeError):
                     result_date = None
-                results.append(WebSource(url=url, title=title, content=text, query=query, rank=i, date=result_date))
+                source = WebSource(url=url, title=title, content=[*images, text],
+                                   query=query, rank=i, date=result_date)
+                if result_key == "images" and images:
+                    source.candidate_url = image_url
+                if result_key == "organic":
+                    source.article_photos = getattr(article, "article_photos", ())
+                results.append(source)
 
         return results
 

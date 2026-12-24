@@ -8,6 +8,7 @@ click==8.1.7
 datasets==1.17.0
 duckduckgo_search==6.1.0
 einops==0.8.0
+filelock>=3.12
 google==3.0.0
 google-cloud-vision==3.7.4
 huggingface-hub>=0.23.2
@@ -18,6 +19,7 @@ markdown-pdf
 matplotlib>=3.8.2
 nltk==3.9.1
 numpy>=1.26.0
+opencv-python-headless==4.11.0.86
 openai>=1.37.0
 orjsonl==1.0.0
 pandas>=2.2.0

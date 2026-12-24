@@ -57,6 +57,9 @@ textarea:focus,#drop:focus-within{outline:none;border-color:#5d8cff;box-shadow:0
 #preview{max-width:96%;max-height:114px;object-fit:contain;border-radius:5px}
 #remove{position:absolute;right:8px;top:8px;border-radius:100%;width:28px;height:28px;background:white;box-shadow:0 1px 7px #26499730}
 #hint{color:#be4333;font-size:13px;margin-top:10px}
+.temporary{display:flex;align-items:flex-start;gap:8px;margin:13px 0 0;font-size:13px;line-height:1.5;cursor:pointer}
+.temporary input{flex:none;margin:3px 0 0;accent-color:var(--blue)}
+.temporary small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
 .primary{margin-top:18px;gap:9px;border-radius:10px;width:100%;height:46px;color:white;font-size:16px;font-weight:600;background:linear-gradient(110deg,#3675ff,#2354ef);box-shadow:0 4px 10px #245cff2b,inset 0 1px #ffffff38}
 .primary:hover:enabled{color:white;transform:translateY(-1px);box-shadow:0 6px 15px #245cff42}
 .result{display:flex;flex-direction:column;position:relative;overflow:hidden}
@@ -90,22 +93,31 @@ h3{font-size:20px;margin:12px 0 6px}
   padding:clamp(38px,5.2vw,71px) 0 4px;
   background:#fff;
 }
+.flowLegend{position:absolute;z-index:1;top:14px;right:clamp(16px,2.2cqw,28px);display:flex;align-items:center;gap:18px;color:#61728e;font-size:12px}
+.flowLegend span{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.flowLegend i{display:block;width:21px;height:0;border-top:2px solid #6786ba}
+.flowLegend .returnKey{border-top:2px dashed #9bb4de}
 #row{position:relative;height:clamp(460px,49cqw,600px);--size:clamp(100px,13.5cqw,164px)}
 #ground{position:absolute;width:100%;height:100%;inset:0;overflow:visible;pointer-events:none}
-.track{stroke:#85a8da;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;fill:none;vector-effect:non-scaling-stroke}
-.track.return{stroke:#336fe0}
-.track.on{stroke:#004bdf;stroke-width:2.5;stroke-dasharray:7 7;animation:flowAlong 1.2s linear infinite}
+.track{stroke:#6786ba;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;vector-effect:non-scaling-stroke}
+.track.return{stroke:#9bb4de;stroke-width:1.7;stroke-dasharray:5 6}
+.track.on{stroke:#245be8;stroke-width:2.8;stroke-dasharray:7 7;animation:flowAlong 1.2s linear infinite}
 @keyframes flowAlong{to{stroke-dashoffset:-42}}
 .path{position:absolute;transform:translate(-50%,-50%);pointer-events:none;white-space:nowrap;text-align:center}
-.path span{display:block;font-size:clamp(11px,1vw,12px);letter-spacing:.04em;font-weight:500;color:#546983;padding:3px 6px;background:white}
+.path span{display:block;font-size:clamp(11px,1vw,12px);letter-spacing:.01em;font-weight:550;color:#465b7a;padding:5px 9px;background:#fff;border:1px solid #e3eaf6;border-radius:999px;box-shadow:0 2px 7px #284c8210}
 #loopLabel{color:#225ac0}
 #loopLabel br{display:none}
-.path.on span,#loopU.on span{color:#1653ee;font-weight:650}
+.path.on span,#loopU.on span{color:#1653ee;font-weight:650;border-color:#c9d9ff;background:#f7f9ff}
 .node{position:absolute;width:var(--size);transform:translate(-50%,-100%);height:var(--size);isolation:isolate;overflow:visible}
+.node.leader{z-index:2;--size:clamp(112px,15.3cqw,184px)}
+.node.leader .figure{filter:drop-shadow(0 8px 14px #335fd32b)}
+.node.leader .base{box-shadow:0 0 0 5px #f1f5ff,0 0 30px #426bd52a;border-radius:50%}
+.node.leader .caption{font-size:16px;border-color:#cad8fb;background:#f8faff;box-shadow:0 5px 16px #3159b51c}
+.node.leader .caption:before{content:"主控智能体";display:table;margin:0 auto 5px;padding:2px 8px;border-radius:999px;background:#e7efff;color:#2858c8;font-size:10px;font-weight:700;letter-spacing:.04em}
 .node:focus-visible{outline:2px solid #85d8ff;outline-offset:4px;border-radius:14px}
 .node .caption{position:absolute;top:calc(100% + var(--size)*.04);left:50%;transform:translateX(-50%);white-space:nowrap;line-height:1.45;
-  padding:2px 8px 4px;color:#172339}
-.node .act{display:block;margin-top:2px;color:#6f7e94}
+  padding:5px 11px 6px;color:#172339;background:#fff;border:1px solid #e6edf8;border-radius:10px;box-shadow:0 3px 10px #2546750b;text-align:center}
+.node .act{display:block;margin-top:3px;color:#6f7e94;font-size:12px}
 .node.active .caption,.node:hover .caption,.node.active .act{color:#155be2}
 .node.done .act{color:#09876d}
 .node.failed .act,#statusText.failed{color:#bd3848}
@@ -124,7 +136,9 @@ h3{font-size:20px;margin:12px 0 6px}
 }
 @container(max-width:680px){
   #row{height:clamp(630px,165cqw,770px);--size:clamp(78px,24.5cqw,117px)}
+  .node.leader{--size:clamp(88px,27cqw,128px)}
   .node .caption{font-size:13px;padding-inline:3px}
+  .node.leader .caption{font-size:14px}
   .node .act{font-size:11px;white-space:nowrap}
   .node .act:not(:empty){white-space:normal;width:25cqw}
   .path span{font-size:11px}
@@ -239,12 +253,12 @@ dialog::backdrop{background:#142b5540;backdrop-filter:blur(3px)}
 .verdict{font-size:21px;font-weight:700;margin-bottom:6px;color:#3456ad}
 .SUPPORTED,.accepted{color:#008460}
 .REFUTED,.excluded{color:#cd4343}
-.MISCAPTIONED,.pending,.downgraded{color:#aa5a0e}
+.MISCAPTIONED,.low_weight,.downgraded{color:#aa5a0e}
 .hint{font-size:13px;color:#587090;white-space:pre-wrap;margin:6px 0}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:8px 5px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
 th{color:#4d6488;background:#f2f6ff}
-td:first-child{width:65px;white-space:nowrap}
+td:first-child{width:80px;white-space:nowrap}
 td:nth-child(2){width:40%}
 .hw{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
 .hw a{padding:4px 9px;border-radius:6px;background:#f0f6ff;font-size:12px}
@@ -364,7 +378,7 @@ td:nth-child(2){width:40%}
         <path fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="m9 17 5.5 5.5L25 11"/>
       </svg>新闻核验系统
     </a>
-    <nav><a href="#desk"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg> 核验工作台</a><a href="#process"><svg class="icon" aria-hidden="true"><use href="#flow"/></svg> 核验流程</a><a href="#recent"><svg class="icon" aria-hidden="true"><use href="#clock"/></svg> 历史记录</a></nav>
+    <nav><a href="#desk"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg> 核验工作台</a></nav>
     <div class="system"><span id="online">连接中</span><button id="helpBtn" aria-label="使用说明" title="使用说明"><svg class="icon" aria-hidden="true"><use href="#help"/></svg></button></div>
   </div>
 </header>
@@ -390,6 +404,11 @@ td:nth-child(2){width:40%}
             <img id="preview" alt="新闻配图预览" hidden>
             <button id="remove" aria-label="移除配图" hidden><svg class="icon" aria-hidden="true"><use href="#x"/></svg></button>
           </div>
+          <label class="temporary"><input id="temporaryHost" type="checkbox" autocomplete="off">
+            <span>允许本次反搜临时公开配图
+              <small>仅在需要时上传至 GitHub Release。反搜后尝试删除，失败时可能持续公开。请勿上传敏感图片。</small>
+            </span>
+          </label>
           <p id="hint" role="alert" hidden></p>
           <button class="primary" id="run"><svg class="icon" aria-hidden="true"><use href="#scan"/></svg> <span>开始核验</span></button>
         </div>
@@ -462,6 +481,7 @@ td:nth-child(2){width:40%}
       <div class="progress"><span id="roundText"></span><span id="statusText" role="status">等待提交</span></div>
     </div>
     <div class="pipeline" id="pipeline">
+      <div class="flowLegend" aria-label="流程图图例"><span><i></i>执行主线</span><span><i class="returnKey"></i>条件回查</span></div>
       <div id="row">
         <svg id="ground" aria-hidden="true" preserveAspectRatio="none">
           <defs>
@@ -514,15 +534,24 @@ td:nth-child(2){width:40%}
   <div class="head"><h2 id="guideTitle"><svg class="icon" aria-hidden="true"><use href="#help"/></svg> 使用说明</h2><button id="closeHelp" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#x"/></svg></button></div>
   <div class="guideText">
     <p>输入需要核实的新闻原文，选择一张相关图片。点击「开始核验」后，系统会将图文发送给 DeepSeek Flash，并按需调用搜索接口，可能产生费用。历史回放不调用这些接口。</p>
-    <p>点击流程中的智能体可放大模型、查看阶段记录并切换样本。展开实时日志可了解检索进度。如果图片仓库没有同名文件，系统会跳过反向图片检索。</p>
+    <p>点击智能体可查看阶段记录。默认只反查图片仓库中已有的匹配图片。勾选临时公开后，系统只在需要反搜时上传本次配图，随后尝试删除。在“证据检索”中查看清理状态。</p>
     <p>核验结束后，可在结果区查看证据、来源和报告。点击历史记录可以重新查看以往的结果。</p>
   </div>
 </dialog>
 <script>
+const qualityLabels = {accepted:'采纳',low_weight:'低权重参考',downgraded:'降级',excluded:'排除'};
+// Only evidence quality uses this legacy alias. Hosting events have their own states.
+function qualityStatus(status){
+  return status==='pending'?'low_weight':status;
+}
+function qualityReasons(q){
+  return [].concat(q.reasons||[]).map(r=>String(r).replaceAll('独立性待核实','可能是转载，仅供参考')
+    .replaceAll('事件相关性待核实','事件相关性不确定'));
+}
 const AGENTS = [
   ['planner','任务规划','拆解核验问题','结合新闻主张、已有证据和上一轮的裁决反馈，针对缺口或争议规划新的检索动作。'],
   ['actor','证据检索','搜索图文来源','根据规划调用网页搜索、图片搜索或反向图片检索。'],
-  ['quality','证据质检','筛选可靠证据','检查来源质量、相关性和独立性，标记需要降级或排除的证据。'],
+  ['quality','证据质检','核对来源与查重','检查网址、正文和重复内容。只有标题或疑似转载的来源标为低权重参考，仅用于补充背景。'],
   ['review','证据归纳','梳理本轮发现','归纳本轮检索得到的证据和推理，更新核验记录，供下一步判定使用。'],
   ['conflict','冲突检查','比对矛盾信息','每轮裁决前比对已采纳来源。优先复查争议双方和新增材料，未解决的冲突会交给裁决节点。'],
   ['judge','事实判定','评估证据支持度','结合累计证据和本轮冲突检查结果裁决。若有冲突或证据不足，反馈待查事实和检索建议。无新动作或达到轮次上限时停止回查。'],
@@ -750,7 +779,7 @@ function modelElement(id){
 function $(id){ return document.getElementById(id); }
 AGENTS.forEach(([id,name,label],i)=>{
   const node = document.createElement('button');
-  node.className = 'node';
+  node.className = 'node'+(id==='planner'?' leader':'');
   node.id = 'node-' + id;
   node.style.setProperty('--phase',-i*.87+'s');
   node.innerHTML = modelElement(id) + '<span class="caption">' + name + '<span class="act" data-label="' + label + '"></span></span>';
@@ -762,9 +791,9 @@ AGENTS.forEach(([id,name,label],i)=>{
 // The two branches share the verdict node. Labels stay in screen space.
 const wideView = {
   width:1200,height:588,
-  points:{planner:[136,293],actor:[305,465],quality:[542,416],review:[777,367],conflict:[607,191],judge:[921,116],summarizer:[1081,292]},
+  points:{planner:[136,235],actor:[305,465],quality:[542,416],review:[777,367],conflict:[607,191],judge:[921,116],summarizer:[1081,292]},
   edges:[
-    ['actor','M209 238 L248 277 Q259 288 248 300 L217 326 Q207 336 217 346 L232 361'],
+    ['actor','M220 205 C260 215 268 239 247 267 L222 316 Q216 328 232 347'],
     ['quality','M378 367 468 348'],
     ['review','M615 318 704 299'],
     ['conflict','M705 266 L688 249 Q677 238 688 227 L714 202 Q724 192 714 182 L685 153'],
@@ -828,10 +857,7 @@ $('helpBtn').onclick = ()=>$('guide').showModal();
 $('closeHelp').onclick = ()=>$('guide').close();
 const links = document.querySelectorAll('nav a');
 function updateNav(){
-  const target = [...links].reverse().find(a=>document.querySelector(a.hash).getBoundingClientRect().top <= parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)+4);
-  const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-  const active = atEnd ? (location.hash === '#process' ? links[1] : links[2]) : target || links[0];
-  links.forEach(a=>a.classList.toggle('current',a === active));
+  links.forEach(a=>a.classList.toggle('current',a === links[0]));
 }
 window.addEventListener('hashchange',updateNav);
 window.addEventListener('scroll', updateNav,{passive:true});
@@ -1261,13 +1287,13 @@ function presentTrace(){
   function addQuality(e,tag=''){
     const q=e.quality||e;
     if(!q.status)return;
-    const status={accepted:'采纳',excluded:'排除',pending:'待核实',downgraded:'降级'}[q.status]||q.status;
-    const details=Object.entries(q.checks||{}).map(([k,v])=>(checks[k]||k)+' · '+(v==null?'待核实':v?'通过':'未通过'));
-    add(e.title||e.url||actionName(e.action),[...details,...(q.reasons||[])].join('\n'),[tag,status].filter(Boolean).join(' · '),e.url);
+    const status=qualityLabels[qualityStatus(q.status)]||q.status;
+    const details=Object.entries(q.checks||{}).map(([k,v])=>(checks[k]||k)+' · '+(v==null?'不确定':v?'通过':'未通过'));
+    add(e.title||e.url||actionName(e.action),[...details,...qualityReasons(q)].join('\n'),[tag,status].filter(Boolean).join(' · '),e.url);
   }
   function showFeedback(feedback,tag){
     if(!feedback)return;
-    add(feedback.reason==='conflict'?'争议待核实':'证据缺口',feedback.gap,tag);
+    add(feedback.reason==='conflict'?'证据冲突':'证据缺口',feedback.gap,tag);
     add('补查方向',feedback.next_search,tag);
     for(const url of feedback.sources||[])add('争议来源',url,tag,url);
   }
@@ -1297,6 +1323,9 @@ function presentTrace(){
     if(id==='planner'&&e.agent==='planner'&&e.event==='end'){
       add(e.actions?.length?'规划了 '+e.actions.length+' 个检索动作':'本轮无新增检索动作',[e.explanation,actions(e.actions||[])].filter(Boolean).join('\n\n'),tag);
     }
+    if(id==='actor'&&e.agent==='tool'&&e.event==='hosting'){
+      add('临时图片托管',e.message,tag);
+    }
     if(id==='actor'&&e.agent==='tool'&&e.event==='filtered'){
       add('已过滤来源', [e.reason, e.origin, e.target!==e.origin?'拦截网址 · '+e.target:''].filter(Boolean).join('\n'),tag);
     }
@@ -1324,7 +1353,31 @@ function presentTrace(){
       const stop={limit:'达到轮次上限。',no_actions:'没有新检索动作。',decided:'本轮已有明确结论。'};
       const route=next?'返回规划，继续检索。':stop[e.stop_reason]||(changed?'复核后修正为「'+label(summary.verdict)+'」。':'本轮判定结束。');
       const initial=e.initial_verdict||e.verdict;
-      add('模型初判 · '+label(initial),e.explanation,tag);
+      const review=e.review, evidence=e.grounding;
+      if(review?.before){
+        const reasons={claim_scope:'核对被反驳的原话',indirect_attribution:'复核图片归属',unsupported_identity:'核对同图依据',missing_counterevidence:'区分缺少支持与直接反证',uncited_match:'检查漏引的像素一致图片',group_coverage:'核对多人身份依据'};
+        const notes=[reasons[review.trigger]||'复查引用依据'];
+        if(review.uncited_matches?.length)notes.push('补看来源 '+review.uncited_matches.join('、'));
+        if(review.rejected_identity)notes.push('同图依据不足，未采用该判断。');
+        if(review.coverage?.status==='unavailable')notes.push('多人身份复核未完成，未据此改变结论。');
+        if(review.coverage?.status==='unchanged')notes.push('已检查多人指认范围，保留原判。');
+        if(review.correction?.status==='unavailable')notes.push('未能核实图文错配依据，保留原分类。');
+        if(review.correction?.status==='unchanged')notes.push('已检查反驳的内容是否属于画面描述，保留文字反驳。');
+        add('初判与复核 · '+label(review.before)+' → '+label(initial),notes.join('\n'),tag);
+        if(review.coverage?.status==='incomplete'){
+          add('指认范围不足 · 来源 '+review.coverage.source,'来源摘要摘录\n'+review.coverage.quote+'\n现有证据无法覆盖所指的所有人。',tag);
+        }
+        if(review.correction?.status==='confirmed'){
+          const role={object:'画面中的物品',action:'图中的动作',creator:'图中物品的制作或建造者'};
+          add('核对图文错配 · 来源 '+review.correction.source,'更正的是'+(role[review.correction.role]||'画面描述')+'。\n来源摘录\n'+review.correction.quote,tag);
+        }
+      }
+      if(evidence?.target)add('核对的原话',evidence.target,tag);
+      const refs=evidence?.sources?.length?'\n引用来源 '+evidence.sources.join('、'):'';
+      add((review?.before?'复核依据 · ':'模型初判 · ')+label(initial),evidence?.finding?evidence.finding+refs:e.explanation,tag);
+      for(const [key,passage] of Object.entries(evidence?.adjacent_text||{})){
+        add('来源 '+key+' · 图片下方原文',passage,tag);
+      }
       showFeedback(e.feedback,tag);
       add('本轮结论 · '+label(e.verdict),route,tag);
     }
@@ -1333,11 +1386,16 @@ function presentTrace(){
     }
     if(id==='conflict'&&e.agent==='conflict'){
       if(e.event==='start')add('开始交叉比对',e.sources+' 条已采纳来源',tag);
+      if(e.event==='pair_review'){
+        const outcome={compatible:'两条说法可以同时成立',incompatible:'两条说法相互矛盾',uncertain:'无法排除矛盾，保留分歧',unavailable:'引文未核实，保留分歧'};
+        const passages=(e.excerpts||[]).map((text,i)=>'来源 '+e.entries[i]+' · '+text);
+        add('复核两个来源 · '+(outcome[e.relation]||'保留分歧'),passages.join('\n')||'来源 '+(e.entries||[]).join('、'),tag);
+      }
       if(e.event==='end')add(e.resolved?'原冲突已消解':'完成冲突检查',e.conflicts?'涉及 '+e.conflicts+' 条来源。':'未发现冲突。',tag);
       if(e.event==='skip'||e.event==='error')add(e.event==='skip'?'已跳过':'检查未完成',e.reason,tag);
       if(e.event==='start'){
         const indices=detail.events.find(item=>item.agent==='conflict'&&item.event==='end'&&item.iteration===e.iteration)?.indices||[];
-        (e.entries||[]).forEach((item,i)=>add('来源 '+(i+1)+' · '+actionName(item.action),item.text,'第 '+round+' 轮 · '+(indices.includes(i+1)?'涉及冲突':'参与比对'),item.url));
+        (e.entries||[]).forEach((item,i)=>add('来源 '+(item.entry_id||i+1)+' · '+actionName(item.action),item.text,'第 '+round+' 轮 · '+(indices.includes(i+1)?'涉及冲突':'参与比对'),item.url));
       }
     }
     if(id==='summarizer'&&e.agent==='summarizer'&&e.iteration==null&&e.event==='start')add('开始生成报告',e.detail,time);
@@ -1354,7 +1412,7 @@ function presentTrace(){
   }else if(id==='quality'){
     if(summary.evidence_quality?.counts){
       const c=summary.evidence_quality.counts;
-      add('来源筛选汇总','采纳 '+(c.accepted||0)+' · 待核实 '+(c.pending||0)+' · 降级 '+(c.downgraded||0)+' · 排除 '+(c.excluded||0));
+      add('来源筛选汇总','采纳 '+(c.accepted||0)+' · 低权重参考 '+(c.low_weight??c.pending??0)+' · 降级 '+(c.downgraded||0)+' · 排除 '+(c.excluded||0));
     }
     if(!hasEvent('quality','start'))for(const e of [...(summary.evidence||[]),...(summary.dropped_sources||[])])addQuality(e);
   }else if(id==='review'){
@@ -1433,7 +1491,7 @@ function resetStages(){
 function setBusy(on){
   state.busy = on;
   updateReplay();
-  for(const id of ['run','claim','image','reset','remove']) $(id).disabled = on;
+  for(const id of ['run','claim','image','reset','remove','temporaryHost']) $(id).disabled = on;
   $('waiting').classList.toggle('running',on);
   $('run').querySelector('span').textContent = on ? '核验中…' : '开始核验';
   document.querySelectorAll('.item').forEach(btn=>btn.disabled=on);
@@ -1450,6 +1508,7 @@ function selectFile(file){
   if(img.src) URL.revokeObjectURL(img.src);
   img.removeAttribute('src');
   state.file = file;
+  $('temporaryHost').checked = false;
   $('image').value = '';
   img.hidden = $('remove').hidden = !file;
   document.querySelector('.upload').hidden = !!file;
@@ -1510,10 +1569,11 @@ $('run').onclick = async ()=>{
     });
     const resp = await fetch('/api/run',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({claim,image_name:file.name,image_base64})
+      body:JSON.stringify({claim,image_name:file.name,image_base64,temporary_host:$('temporaryHost').checked})
     });
     const data = await resp.json();
     if(data.error === 'busy') return fail('已有核验任务正在运行，请稍后重试。');
+    if(data.run_id) $('temporaryHost').checked = false;
     if(!data.run_id) return fail(data.error || '启动失败，请检查本地服务。');
     connectStream(data.run_id);
   }catch(e){fail('启动失败，' + e.message);}
@@ -1704,6 +1764,9 @@ function handleEvent(ev){
       if(ev.failed) chip.classList.add('failed');
       if(ev.skipped) chip.classList.add('skipped');
     }
+  } else if(agent === 'tool' && ev.event === 'hosting'){
+    setNode('actor',true,ev.stage==='ready'?'正在反搜':ev.stage==='pending'?'附件待清理':ev.stage==='deleted'?'附件已删除':ev.stage==='error'?'托管失败':'正在托管');
+    if(ev.stage==='pending' && state.busy) message(ev.message);
   } else if(agent === 'tool' && ev.event === 'search'){
     setNode('actor',true,ev.failed?'检索失败':ev.skipped?'跳过检索':'找到 '+ev.sources+' 条来源');
   } else if(agent === 'system' && ev.event === 'end'){
@@ -1717,14 +1780,14 @@ function escapeText(value){
   return String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 }
 function sources(title,items,defaultStatus){
-  const map = {accepted:'采纳',pending:'待核实',downgraded:'降级',excluded:'排除'};
   const rows = items.map(e=>{
     const q = e.quality || e;
-    const status = Object.hasOwn(map,q.status) ? q.status : defaultStatus;
+    const key = qualityStatus(q.status);
+    const status = Object.hasOwn(qualityLabels,key) ? key : defaultStatus;
     const label = escapeText((e.title || e.url || '未知来源').slice(0,80));
     const url = /^https?:\/\//i.test(e.url) ? '<a href="'+escapeText(e.url)+'" rel="noopener noreferrer" target="_blank">'+label+'</a>' : label;
-    return `<tr><td class="${status}">${map[status]}</td><td>${url}<div class="hint">${escapeText(e.action)}</div></td>
-      <td>${escapeText([].concat(q.reasons || []).join('；'))}</td></tr>`;
+    return `<tr><td class="${status}">${qualityLabels[status]}</td><td>${url}<div class="hint">${escapeText(e.action)}</div></td>
+      <td>${escapeText(qualityReasons(q).join('；'))}</td></tr>`;
   });
   return `<h3>${title}（${items.length}）</h3><table><thead><tr><th>质量</th><th>来源</th><th>理由</th></tr></thead>
     <tbody>${rows.join('') || '<tr><td colspan="3">暂无证据</td></tr>'}</tbody></table>`;

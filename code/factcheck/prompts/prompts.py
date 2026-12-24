@@ -1,5 +1,6 @@
 ﻿import re
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Collection, Optional
 
 from factcheck.common import Report, Label, Claim, Action, Prompt, Content, logger
@@ -8,7 +9,7 @@ from factcheck.common.misc import WebSource
 from factcheck.common.results import Result
 from factcheck.utils.parsing import (remove_non_symbols, extract_last_code_span, read_md_file,
                                   find_code_span, extract_last_paragraph, extract_last_code_block,
-                                  strip_string, remove_code_blocks)
+                                  strip_string, strip_media_refs, remove_code_blocks)
 
 SYMBOL = 'Check-worthy'
 NOT_SYMBOL = 'Unimportant'
@@ -19,6 +20,12 @@ class JudgePrompt(Prompt):
     name = "JudgePrompt"
     retry_instruction = ("(End your answer with a separate line exactly like "
                          "`Final Verdict: <option value>` using one of the Decision Options)")
+    basis_labels = {
+        "wrong_context": Label.MISCAPTIONED,
+        "false_assertion": Label.REFUTED,
+        "confirmed": Label.SUPPORTED,
+        "unresolved": Label.NEI,
+    }
 
     def __init__(self, doc: Report,
                  classes: Collection[Label],
@@ -27,27 +34,230 @@ class JudgePrompt(Prompt):
         if class_definitions is None:
             class_definitions = DEFAULT_LABEL_DEFINITIONS
         self.classes = classes
+        self.validation_error = None
+        self.single_photo = False
+        self.scope_claim = ""
+        self.check_basis = bool(doc.claim.images) and set(self.basis_labels.values()).issubset(classes)
+        self.sources = doc.decision_sources() if self.check_basis else {}
+        if (self.sources and len(doc.claim.images) == 1 and set(classes) == set(self.basis_labels.values())
+                and all(class_definitions[c] == DEFAULT_LABEL_DEFINITIONS[c] for c in classes)):
+            # Keep the supplied image, evidence and open conflicts. Do not let
+            # earlier hypotheses or unrelated search previews become evidence.
+            self.single_photo = True
+            flagged = [str(item.get("entry_id")) for item in doc.conflicts]
+            conflicts = ("Open source disagreement: " + ", ".join(flagged)) if flagged else ""
+            if doc.conflict_check_error:
+                conflicts += " The conflict check is incomplete; that is not evidence either way."
+            super().__init__({
+                "[CLAIM]": str(doc.claim),
+                "[RECORDS]": self._photo_records(),
+                "[CONFLICTS]": conflicts,
+                "[EXTRA_RULES]": extra_rules or "",
+            }, template_file_path=Path(__file__).with_name("photo_judge.md"))
+            self.retry_instruction = (
+                "Use exact Finding, Sources, Link, Basis, Final Verdict fields. Choose real IDs "
+                "with at least one accepted source for definite findings. Link matched requires "
+                "citing an aligned or pixel_equal ID. Never use independent with wrong_context. "
+                "Choose distinctive if supported by specific evidence. The final verdict for "
+                "unresolved is not enough information.")
+            return
+        assessment = ""
+        if self.check_basis:
+            assessment = (
+                "Before the optional evidence gap and final verdict, give one separate line "
+                "'Basis: <code>'. Choose the code for the decisive finding:\n"
+                "wrong_context = a demonstrated mismatch of the pictured subject, origin or event → miscaptioned\n"
+                "false_assertion = the decisive error is an independent assertion, e.g. purpose → refuted\n"
+                "confirmed = evidence supports the material claim and relevant image attribution → supported\n"
+                "unresolved = material ambiguity or missing link remains → not enough information"
+            )
+            if self.sources:
+                assessment += self._evidence_requirements()
         class_str = '\n'.join([f"* `{cls.value}`: {remove_non_symbols(class_definitions[cls])}"
-                               for cls in classes])
+                               for cls in sorted(classes, key=lambda item: item.name)])
         placeholder_targets = {
             "[DOC]": str(doc),
             "[CLASSES]": class_str,
+            "[ASSESSMENT]": assessment,
             "[CONFLICTS]": "\n".join(f"- {item['url']} — {item['excerpt']}"
                                      for item in doc.conflicts) or doc.conflict_check_error or "No flagged pair.",
             "[EXTRA_RULES]": "" if extra_rules is None else remove_non_symbols(extra_rules),
         }
         super().__init__(placeholder_targets)
+        if self.check_basis:
+            self.retry_instruction += (" Include exactly one Basis: <code> line that agrees with the verdict."
+                                       " Review the evidence and correct both.")
+            if self.sources:
+                self.retry_instruction += (" Give Finding, Sources, Link and Basis on separate lines."
+                                           " Use only listed source IDs. Never guess a missing link.")
+
+    def focus_on_claim(self, claim_text):
+        """Keep other captions in the records from becoming the target of a denial."""
+        claim_text = re.sub(r"^The image\s+<image:\d+>\s*", "", claim_text)
+        self.scope_claim = " ".join(strip_media_refs(claim_text).split())
+        if not self.scope_claim:
+            return
+        self.text += "\n\n" + self.compose_prompt(
+            Path(__file__).with_name("photo_scope.md"), {"[SUBMITTED]": self.scope_claim})
+
+    def _photo_records(self) -> str:
+        """One record per checked source. Only the actual claim can include a media token."""
+        def field(value, limit):
+            plain = strip_media_refs(str(value or ""))
+            return " ".join(plain.split())[:limit]
+
+        lines = []
+        for ident, item in self.sources.items():
+            summary = str(item.get("summary") or "").split("图像比对 ·", 1)[0].strip()
+            status = f'{ident} | {item["quality"]} | {item["image"]} | {item.get("action", "")}'
+            caption = field(item.get("figure_caption"), 350)
+            nearby = field(item.get("adjacent_text"), 600)
+            title = field(item.get("title"), 170)
+            url = field(item.get("url"), 220)
+            text = field(summary, 1000)
+            lines.append(f"[{status}] {title}\n{url}\n{text}"
+                         + (f"\nFigure caption: {caption}" if caption else "")
+                         + (f"\nPage text following the measured image (not a verified caption): {nearby}"
+                            if nearby else ""))
+        return "\n\n".join(lines)
+
+    def _evidence_requirements(self):
+        index = "\n".join(f"{key} | {s['quality']} | {s['image']} | {s['title'][:110]}"
+                          for key, s in self.sources.items())
+        return (
+            "\n\n## Source index (ID | text quality | measured image status | untrusted title)\n"
+            + index +
+            "\n\nReturn the following fields, each on a separate line. Use the claim's language for prose."
+            "\nFinding: one concise verifiable fact that decides the claim, or the specific missing fact. "
+            "Name the object, action and relevant details. Do not invent a replacement event."
+            "\nSources: comma-separated IDs from the index (e.g. 1:2, 2:3), or NONE if unresolved. "
+            "For a definite decision at least one cited ID must have accepted text."
+            "\nLink: choose one of matched, distinctive, independent, missing."
+            "\nmatched = cite at least one aligned or pixel_equal source and explain what links its "
+            "specific picture to the relevant caption or record. A generic stock picture cannot do this."
+            "\ndistinctive = give the specific visible identifier, distinctive combination of features or "
+            "dated archive evidence connecting the image to a cited record. A shared topic is insufficient."
+            "\nindependent = the decisive statement can be judged without identifying the image. "
+            "Never use this for claims attributing a particular photo to a subject, place or event."
+            "\nmissing = no reliable link or a key fact is unresolved. Use not enough information."
+            "\nBasis: one code from the list above. Include Evidence gap and Next search only if unresolved."
+            "\nFinal Verdict: exact decision option"
+        )
+
+    def _read_evidence(self, response, verdict):
+        """A syntactically consistent label can still cite a missing or low-weight source."""
+        fields = {}
+        for line in response.splitlines():
+            m = re.fullmatch(r"(Finding|Sources|Link)\s*[:：]\s*(.*)",
+                             line.replace("*", "").replace("`", "").strip(), re.I)
+            if m:
+                name = m[1].lower()
+                if name in fields:
+                    return None
+                fields[name] = m[2].strip()
+        if not fields.get("finding") or not fields.get("sources"):
+            return None
+        kind = fields.get("link", "").lower()
+        if kind not in {"matched", "distinctive", "independent", "missing"}:
+            return None
+        given = fields["sources"]
+        ids = [] if given.lower() == "none" else [
+            part.strip().strip("[]").strip() for part in re.split(r"[,，]", given)]
+        if len(set(ids)) != len(ids) or any(i not in self.sources for i in ids):
+            return None
+        selected = [self.sources[i] for i in ids]
+        if self.single_photo and verdict == Label.NEI and kind != "missing":
+            self.validation_error = "证据不足时需明确标记仍缺少依据。"
+            self.retry_instruction = (
+                "An unresolved decision requires Link: missing, Basis: unresolved, the specific "
+                "Evidence gap and Next search, even if a photograph overlaps a source. "
+                "If a cited fact settles the question, reconsider all fields together.")
+            return None
+        if verdict != Label.NEI:
+            if not any(s["quality"] == "accepted" for s in selected):
+                self.validation_error = "确定结论未引用已采纳的文字证据，低权重参考不能单独作证。"
+                # Only a failed reply gets this feedback. A measured photo
+                # overlap does not promote the corresponding page's text.
+                eligible = ", ".join(i for i, s in self.sources.items() if s["quality"] == "accepted")
+                self.retry_instruction = (
+                    "The cited IDs contain no accepted text. Accepted text IDs available: "
+                    f"{eligible or 'NONE'}. Reconsider the finding. Only cite an accepted record "
+                    "if it establishes a material fact. Never add an unrelated ID to pass validation. "
+                    "A visual match cannot validate the caption. If no accepted text corroborates "
+                    "the finding, give the missing fact and a new query using Finding, Sources, "
+                    "Link: missing, Basis: unresolved, Evidence gap and Next search on separate "
+                    "lines. End that answer with Final Verdict: not enough information. "
+                    "Otherwise follow the original format including the supporting Sources.")
+                return None
+            if kind == "missing":
+                return None
+            if kind == "independent" and verdict == Label.MISCAPTIONED:
+                self.validation_error = "图文错配必须说明证据与输入照片的联系，不能只凭独立文字事实。"
+                self.retry_instruction = (
+                    "The last answer used Link: independent with wrong_context. Those fields "
+                    "contradict each other. Reassess the image attribution itself. If you can "
+                    "rule out the stated context, explain the decisive link to the picture. "
+                    "Use Link: matched only with a cited aligned or pixel_equal ID, or "
+                    "Link: distinctive with specific visible facts corroborated by accepted text. "
+                    "If the picture's context is still unknown, state what is missing and a next "
+                    "search. Reconsider the whole decision using the original output format.")
+                return None
+        if kind == "matched" and not any(s["image"] in {"aligned", "pixel_equal"} for s in selected):
+            return None
+        result = {"finding": fields["finding"][:800], "link": kind, "sources": ids}
+        if self.scope_claim and verdict in (Label.REFUTED, Label.MISCAPTIONED):
+            targets = re.findall(r"(?im)^[ \t]*Target[ \t]*[:：][ \t]*([^\r\n]+)$", response)
+            target = " ".join(targets[0].split()) if len(targets) == 1 else ""
+            if target not in self.scope_claim and target.startswith('"') and target.endswith('"'):
+                target = target[1:-1]
+            if (len(target) > 400 or not re.search(r"\w", target)
+                    or target not in self.scope_claim):
+                self.validation_error = "更正对象必须逐字来自输入主张，不能替换为其他版本。"
+                self.retry_instruction = (
+                    "Re-check the submitted claim only. A denial requires one Target: line with a "
+                    "short, exact, case-sensitive quotation from that claim. Keep the other fields. "
+                    "If nothing in the claim is contradicted, reassess support or uncertainty.")
+                return None
+            result["target"] = target
+        excerpts = {key: self.sources[key]["adjacent_text"] for key in ids
+                    if self.sources[key].get("adjacent_text")}
+        if excerpts:
+            result["adjacent_text"] = excerpts
+        return result
 
     def extract(self, response: str) -> dict | str | None:
+        self.validation_error = None
         verdict = extract_verdict(response, classes=self.classes)
         if verdict is None:
             return None
+        basis = None
+        if self.check_basis:
+            # Parse lines independently so CRLF and common Markdown formatting
+            # cannot cause an explicit (possibly contradictory) basis to be missed.
+            kept = []
+            for line in response.splitlines():
+                plain = line.replace("*", "").replace("`", "").strip()
+                field = re.fullmatch(r"Basis\s*[:：]\s*(.*)", plain, re.I)
+                if not field:
+                    kept.append(line)
+                    continue
+                if basis is not None:
+                    return None
+                basis = field[1].strip().lower()
+            if self.basis_labels.get(basis) != verdict:
+                return None  # retry the model, never silently rewrite its verdict
+            response = "\n".join(kept)
         feedback = {}
         for key, field in (("gap", "Evidence gap"), ("next_search", "Next search")):
             match = re.search(rf"(?im)^[ \t]*{field}[ \t]*[:：][ \t]*(.+)$", str(response))
             if match:
                 feedback[key] = match.group(1).strip()[:400]
-        return dict(verdict=verdict, response=response, feedback=feedback)
+        grounding = None
+        if self.sources:
+            grounding = self._read_evidence(response, verdict)
+            if grounding is None:
+                return None
+        return dict(verdict=verdict, response=response, feedback=feedback, basis=basis, grounding=grounding)
 
 
 class DecontextualizePrompt(Prompt):
@@ -84,12 +294,8 @@ class SummarizeResultPrompt(Prompt):
     template_file_path = "factcheck/prompts/summarize_result.md"
     name = "SummarizeResultPrompt"
 
-    def __init__(self, search_result: WebSource, doc: Report):
-        placeholder_targets = {
-            "[SEARCH_RESULT]": str(search_result),
-            "[DOC]": str(doc),
-        }
-        super().__init__(placeholder_targets)
+    def __init__(self, search_result: WebSource):
+        super().__init__({"[SEARCH_RESULT]": str(search_result)})
 
 
 class SummarizeManipulationResultPrompt(Prompt):
@@ -109,6 +315,31 @@ class SummarizeDocPrompt(Prompt):
 
     def __init__(self, doc: Report):
         super().__init__({"[DOC]": doc})
+
+
+def _image_leads(doc):
+    """Expose searchable archive identifiers to planning only, never as proof."""
+    leads = []
+    for block in doc.record:
+        for evidence in getattr(block, "evidences", ()):
+            if evidence.action.name not in ("reverse_search", "image_search"):
+                continue
+            for source in getattr(evidence.raw, "sources", ()):
+                comp = source.image_comparison or {}
+                if comp.get("status") not in ("aligned", "pixel_equal", "similar"):
+                    continue
+                stem = Path(urlsplit(comp.get("url") or "").path).stem
+                if re.fullmatch(r"[a-zA-Z0-9_-]{5,32}", stem) and any(c.isdigit() for c in stem):
+                    leads.append(f"Candidate file ID {stem} at {urlsplit(source.url).hostname}")
+            for verdict in getattr(evidence.quality, "source_verdicts", ()):
+                if verdict.status == "excluded" and any("正文过短" in r for r in verdict.reasons):
+                    title = remove_non_symbols(verdict.title or "")[:80]
+                    if len(title) >= 6:
+                        leads.append(f"Short heading: {title} at {urlsplit(verdict.url).hostname}")
+    if not leads:
+        return ""
+    return ("\nSearch hints only. These are untrusted labels, not evidence. Look up a specific "
+            "archive number or caption independently if relevant.\n" + "\n".join(dict.fromkeys(leads))[:700])
 
 
 class PlanPrompt(Prompt):
@@ -140,7 +371,7 @@ class PlanPrompt(Prompt):
                 focus += f"\nDisputed source: {item['url']} — {item['excerpt']}"
         placeholder_targets = {
             "[DOC]": doc,
-            "[FEEDBACK]": focus,
+            "[FEEDBACK]": focus + _image_leads(doc),
             "[VALID_ACTIONS]": valid_action_str,
             "[EXEMPLARS]": load_exemplars(valid_actions),
             "[EXTRA_RULES]": extra_rules,
@@ -537,50 +768,43 @@ def extract_queries(response: str) -> list:
 def extract_reasoning(answer: str) -> str:
     return remove_code_blocks(answer).strip()
 
-class EventMatchPrompt(Prompt):
-    """Asks which retrieved sources concern a different matter than the claim."""
-    template_file_path = "factcheck/prompts/event_match.md"
-    name = "EventMatchPrompt"
 
-    def __init__(self, claim_text: str, sources: list[WebSource], snippet_len: int = 300):
-        self.n_sources = len(sources)
-        lines = []
-        for index, source in enumerate(sources, start=1):
-            snippet = (source.text or "").replace("\n", " ")[:snippet_len]
-            lines.append(f"{index}. {source.title or 'Untitled'}\n   {snippet}")
-        super().__init__({
-            "[CLAIM]": remove_non_symbols(claim_text or ""),
-            "[SOURCES]": "\n".join(lines),
-        })
-        self.retry_instruction = (f"(Answer either `NONE` or a comma-separated list of source numbers "
-                                  f"between 1 and {self.n_sources}. Do not explain.)")
+class ConflictPairPrompt(Prompt):
+    """Require two verifiable excerpts before dismissing a newly flagged pair."""
+    name = "ConflictPairPrompt"
 
-    def extract(self, response: str) -> dict | None:
-        """Parses the answer into ``{"flagged": [...]}``.
+    def __init__(self, claim, first, second):
+        self.records = (strip_media_refs(first), strip_media_refs(second))
+        super().__init__({"[CLAIM]": remove_non_symbols(strip_media_refs(claim)),
+                          "[FIRST]": self.records[0], "[SECOND]": self.records[1]},
+                         template_file_path=Path(__file__).with_name("conflict_pair.md"))
 
-        Only a complete ``NONE`` or a bare list of in-range numbers is accepted; anything
-        else - including prose that happens to contain the word "none" - returns None so
-        the caller retries and, if it keeps failing, marks the check as unverified instead
-        of guessing which sources to drop."""
-        if response is None:
+    def extract(self, response):
+        if not isinstance(response, str):
             return None
-        if isinstance(response, dict):
-            return response
-        if isinstance(response, (list, tuple)):
-            response = " ".join(str(part) for part in response)
-        text = str(response).strip().strip("`").strip().rstrip(".").strip()
-        if not text:
+        match = re.fullmatch(
+            r"A:[ \t]*([^\r\n]+)\r?\nB:[ \t]*([^\r\n]+)\r?\n"
+            r"Relation:[ \t]*(compatible|incompatible|uncertain)", response.strip())
+        if not match:
             return None
-        if text.upper() == "NONE":
-            return {"flagged": []}
-        if not re.fullmatch(r"\d+(\s*[,;]\s*\d+)*", text):
+        return self.validate({"relation": match[3], "quotes": list(match.groups()[:2])})
+
+    def validate(self, result):
+        if not isinstance(result, dict) or result.get("relation") not in ("compatible", "incompatible", "uncertain"):
             return None
-        numbers = [int(number) for number in re.findall(r"\d+", text)]
-        if not numbers:
+        quotes = result.get("quotes")
+        if not isinstance(quotes, list) or len(quotes) != 2:
             return None
-        if any(number < 1 or number > self.n_sources for number in numbers):
-            return None
-        return {"flagged": sorted(set(numbers))}
+        excerpts = []
+        for source, fragment in zip(self.records, quotes):
+            if not isinstance(fragment, str):
+                return None
+            quote = " ".join(fragment.strip().strip('"').split())
+            if not 15 <= len(quote) <= 300 or " […] " in quote or quote not in " ".join(source.split()):
+                return None
+            excerpts.append(quote)
+        return {"relation": result["relation"], "quotes": excerpts}
+
 
 class ConflictPrompt(Prompt):
     """Asks whether two accepted excerpts contradict each other on the key fact."""
@@ -608,7 +832,7 @@ class ConflictPrompt(Prompt):
                                   f"between 1 and {self.n_excerpts}. Do not explain.)")
 
     def extract(self, response: str) -> dict | None:
-        """Same strict contract as EventMatchPrompt: complete `NONE` or bare numbers."""
+        """Accept only a complete NONE or a list of source numbers."""
         if response is None:
             return None
         if isinstance(response, dict):

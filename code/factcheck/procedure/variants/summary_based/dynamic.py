@@ -66,6 +66,9 @@ class DynamicSummary(Procedure):
             if not repeat:
                 stop = "decided" if not reason else ("no_actions" if not actions else "limit")
             decision = dict(iteration=n_iterations, initial_verdict=initial.name,
+                            initial_basis=getattr(self.judge, "latest_basis", None),
+                            grounding=getattr(self.judge, "latest_grounding", None),
+                            review=getattr(self.judge, "review", None),
                             verdict=label.name, feedback=feedback, repeat=repeat,
                             resolved=had_conflict and not doc.conflicts,
                             stop_reason=stop, explanation=self.judge.get_latest_reasoning())

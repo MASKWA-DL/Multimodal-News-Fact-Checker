@@ -1,5 +1,7 @@
 # Copy this file to api_keys.yaml and enter your credentials locally.
 # api_keys.yaml is excluded from Git and must not be committed.
+# Optional. Limit repository contents read/write to MASKWA-DL/factcheck-images.
+github_image_token: ''
 huggingface_user_access_token:
 openai_api_key:
 deepseek_api_key:

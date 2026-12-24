@@ -66,12 +66,17 @@ def _upload_name(image_name: str, data: bytes) -> str:
     return Path(image_name).name
 
 
-def _start_run(claim: str, image_name: str, image_b64: str) -> dict:
+def _start_run(claim: str, image_name: str, image_b64: str, temporary_host: bool = False) -> dict:
     from factcheck.utils.run_dir import make_run_dir
 
     with _lock:
         if _active_run["run_id"] is not None:
             return {"error": "busy", "active": _active_run["run_id"]}
+
+        if temporary_host:
+            from factcheck.temporary_host import github_token
+            if not github_token():
+                return {"error": "临时托管需要在本机 config/api_keys.yaml 配置 github_image_token。"}
 
         run_dir = make_run_dir(base=RUNS_DIR)
         run_id = run_dir.name
@@ -82,6 +87,10 @@ def _start_run(claim: str, image_name: str, image_b64: str) -> dict:
         image_path.write_bytes(data)
 
         env = dict(os.environ)
+        # A server's CLI environment never opts a browser submission into publication.
+        env.pop("FACTCHECK_TEMP_IMAGE_PATH", None)
+        if temporary_host:
+            env["FACTCHECK_TEMP_IMAGE_PATH"] = str(image_path.resolve())
         env["FACTCHECK_EVENT_LOG"] = str(run_dir / "events.jsonl")
         env["PYTHONUTF8"] = "1"
 
@@ -229,7 +238,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "请上传一张图片"}, 400)
             return
         try:
-            self._send_json(_start_run(claim, image_name, image_b64))
+            temporary_host = payload.get("temporary_host") is True
+            if temporary_host:
+                origin = self.headers.get("Origin")
+                if (self.headers.get_content_type() != "application/json" or
+                        (origin and origin != "http://" + self.headers.get("Host", ""))):
+                    self._send_json({"error": "请在本机工作台确认临时公开配图"}, 403)
+                    return
+            self._send_json(_start_run(claim, image_name, image_b64, temporary_host))
         except Exception as e:
             self._send_json({"error": f"启动失败：{e}"}, 500)
 
@@ -299,6 +315,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    from factcheck.temporary_host import cleanup_pending
+    cleanup_pending()
     port = int(os.environ.get("FACTCHECK_WEB_PORT", "8765"))
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Fact-check web UI: http://127.0.0.1:{port}")

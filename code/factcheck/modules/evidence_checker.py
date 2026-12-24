@@ -1,17 +1,7 @@
-"""Quality gate applied to retrieved evidence before it is used in a fact-check.
+"""Check traceability and duplicates independently of the claim.
 
-The gate runs *before* a search result is summarized, so sources rejected here never
-reach the summary, the report or the judge. It combines deterministic rules with one
-optional batched model judgement:
-
-1. traceability - a source must have a usable http(s) URL and some text
-2. independence - the same report is only counted once; near-duplicates are kept when
-   they differ in meaning (negation, figures, years) and marked for review instead
-3. event match  - one model call per result flags sources about a different matter;
-   an unusable or failed answer leaves the sources untouched and is recorded as such
-
-Every source gets its own verdict, including the ones that were dropped, so the audit
-trail stays traceable after filtering.
+A different place, date or subject may reveal a miscaptioned photo. Only the
+later analysis and judgement compare source accounts with the claim.
 """
 import hashlib
 import re
@@ -21,8 +11,6 @@ from urllib.parse import urlparse
 
 from factcheck.common import EvidenceQuality, logger
 from factcheck.common.events import emit
-from factcheck.common.errors import ModelServiceError
-from factcheck.prompts.prompts import EventMatchPrompt
 from factcheck.utils.parsing import strip_media_refs
 
 MIN_CONTENT_LENGTH = 40
@@ -30,9 +18,10 @@ DUPLICATE_SIMILARITY = 0.85  # above this, a source is flagged for review (never
 COMPARE_PREFIX = 600
 
 WHITESPACE = re.compile(r"\s+")
+_MARKDOWN_LINK = re.compile(r"!?\[[^\[\]\r\n]{0,650}\]\([^\r\n)]{1,2300}\)")
 
 STATUS_ACCEPTED = "accepted"
-STATUS_PENDING = "pending"      # kept, but a check could not be completed
+STATUS_LOW_WEIGHT = "low_weight"      # Background only. No follow-up task.
 STATUS_DOWNGRADED = "downgraded"
 STATUS_EXCLUDED = "excluded"
 
@@ -75,14 +64,24 @@ def _normalize(text: str) -> str:
     return WHITESPACE.sub(" ", (text or "").strip())
 
 
+def is_link_card(text: str) -> bool:
+    """A linked thumbnail, linked headline and byline are not an article body."""
+    text = strip_media_refs(text or "").strip()
+    if not text.startswith("[![") or text.count("](") < 3:
+        return False
+    # Remove the thumbnail first, then its enclosing link. Preserve captions
+    # and substantive paragraphs outside the links in their original language.
+    body = _MARKDOWN_LINK.sub(" ", _MARKDOWN_LINK.sub(" ", text))
+    return len(re.findall(r"\w", body)) < MIN_CONTENT_LENGTH
+
+
 class EvidenceChecker:
     """Filters and annotates the sources of search results. One instance per claim."""
 
     name = "evidence_checker"
 
-    def __init__(self, llm=None, use_model_relevance: bool = True):
-        self.llm = llm
-        self.use_model_relevance = bool(use_model_relevance and llm is not None)
+    def __init__(self, llm=None, use_model_relevance=None):
+        # Legacy callers may pass these arguments. Neither can enable claim filtering.
         self.reset()
 
     def reset(self):
@@ -90,7 +89,7 @@ class EvidenceChecker:
         self._adopted_texts: dict[tuple[str, str], str] = {}
         self._adopted_normalized: set[str] = set()           # for exact-match dedupe
         self._batch_no = 0
-        self.stats = {"accepted": 0, "pending": 0, "downgraded": 0, "excluded": 0,
+        self.stats = {"accepted": 0, "low_weight": 0, "downgraded": 0, "excluded": 0,
                       "duplicates": 0, "irrelevant": 0, "batches": 0}
 
     # ------------------------------------------------------------- basic checks
@@ -141,30 +140,6 @@ class EvidenceChecker:
         self._adopted_texts[(url, fingerprint)] = text
         self._adopted_normalized.add(_normalize(strip_media_refs(text)))
 
-    # ---------------------------------------------------------- model relevance
-
-    def _different_matter(self, claim_text: str, sources: list):
-        """Returns (indices, error). indices is None when the check could not be done."""
-        if not self.use_model_relevance or not sources:
-            return None, "未启用相关性检查"
-        if not claim_text:
-            return None, "缺少主张文本"
-        prompt = EventMatchPrompt(claim_text, sources)
-        try:
-            parsed = self.llm.generate(prompt)
-        except ModelServiceError:
-            raise
-        except Exception as e:
-            return None, f"调用失败：{type(e).__name__}: {e}"
-        if parsed is None:
-            return None, "模型没有返回可用回答"
-        indices = parsed if isinstance(parsed, dict) else prompt.extract(parsed)
-        if indices is None:
-            return None, "回答不符合格式（未给出编号或 NONE）"
-        return set(indices.get("flagged", [])), None
-
-    # -------------------------------------------------------------------- gate
-
     def check_result(self, result, doc=None) -> EvidenceQuality:
         """Filters ``result.sources`` in place and returns the verdict summary."""
         sources = getattr(result, "sources", None)
@@ -183,17 +158,12 @@ class EvidenceChecker:
             quality.reasons.append("本次检索没有返回任何来源")
             quality.source_verdicts = verdicts
             self.stats["downgraded"] += 1
-            emit("quality", "end", kept=0, total=0, accepted=0, batch=batch_no,
+            emit("quality", "end", kept=0, total=0, accepted=0, low_weight=0, batch=batch_no,
                  status=quality.status, reasons=quality.reasons, entries=[])
             return quality
 
-        claim_text = None
-        if doc is not None and getattr(doc, "claim", None) is not None:
-            claim_text = str(doc.claim)
-
-        candidates = []
-        # 1. Traceability. Every candidate gets a unique id within the batch, so two
-        #    different texts from the same URL never share a record.
+        kept = []
+        # Track each candidate even when multiple entries share a URL.
         for position, source in enumerate(sources, start=1):
             verdict = SourceVerdict(url=(getattr(source, "url", "") or "").strip(),
                                     title=getattr(source, "title", "") or "",
@@ -207,50 +177,29 @@ class EvidenceChecker:
                 verdict.reasons.append(f"来源不可核实：{problem}")
                 continue
             verdict.checks["traceable"] = True
-            candidates.append((source, verdict))
-
-        # 2. Event relevance first: duplicates are only judged among candidates that are
-        #    actually about the claim, and the answer is a single batched call.
-        relevant = []
-        flagged, error = self._different_matter(claim_text, [source for source, _ in candidates])
-        if error is not None:
-            quality.checks["event_match"] = None
-            quality.reasons.append(f"事件相关性未能核实（{error}）")
-            for source, verdict in candidates:
-                verdict.checks["event_match"] = None
-                verdict.reasons.append(f"事件相关性待核实（{error}）")
-                if verdict.status == STATUS_ACCEPTED:
-                    verdict.status = STATUS_PENDING
-                relevant.append((source, verdict))
-        else:
-            for index, (source, verdict) in enumerate(candidates, start=1):
-                if index in flagged:
-                    self.stats["irrelevant"] += 1
-                    verdict.status = STATUS_EXCLUDED
-                    verdict.checks["event_match"] = False
-                    verdict.reasons.append("与主张所述主题不同")
-                else:
-                    verdict.checks["event_match"] = True
-                    relevant.append((source, verdict))
-
-        # 3. Independence among the relevant candidates. Sources are remembered as they
-        #    are accepted, so reprints inside one batch are also recognised.
-        kept = []
-        for source, verdict in relevant:
+            # Compare only with previously retained content, including this batch.
             relation = self._relation_to_adopted(source)
             if relation == "same":
                 self.stats["duplicates"] += 1
                 verdict.status = STATUS_DOWNGRADED
                 verdict.checks["independent"] = False
-                verdict.reasons.append("与已采用的来源重复（同一地址且正文相同）")
+                verdict.reasons.append("与已保留来源的正文重复")
                 continue
             if relation == "related_but_different":
-                verdict.status = STATUS_PENDING
+                verdict.status = STATUS_LOW_WEIGHT
                 verdict.checks["independent"] = None
-                verdict.reasons.append("文字高度相似但结论、数字或时间不同，保留并标记待核实")
+                verdict.reasons.append("与已保留来源文字高度相似，可能是转载，仅供参考")
+            if verdict.title and _normalize(strip_media_refs(source.text)) == _normalize(verdict.title):
+                verdict.status = STATUS_LOW_WEIGHT
+                verdict.reasons.append("仅有标题，缺少正文，仅供参考")
+            elif is_link_card(source.text):
+                verdict.status = STATUS_LOW_WEIGHT
+                verdict.checks["article_body"] = False
+                verdict.reasons.append("仅有缩略图、链接和少量文字，无法确认文章正文，仅供参考")
             kept.append((source, verdict))
             try:
                 source.quality_entry_id = verdict.entry_id
+                source.quality_low_weight = verdict.status == STATUS_LOW_WEIGHT
             except AttributeError:
                 pass
             self._remember(source)  # so later copies in this run are recognised
@@ -260,8 +209,8 @@ class EvidenceChecker:
         # Dropped candidates stay in the audit trail, but do not grade the survivors.
         if not kept:
             quality.status = STATUS_EXCLUDED
-        elif any(verdict.status == STATUS_PENDING for _, verdict in kept):
-            quality.status = STATUS_PENDING
+        elif all(verdict.status == STATUS_LOW_WEIGHT for _, verdict in kept):
+            quality.status = STATUS_LOW_WEIGHT
         quality.reasons.extend(reason for verdict in verdicts for reason in verdict.reasons)
         quality.source_verdicts = verdicts
 
@@ -269,7 +218,8 @@ class EvidenceChecker:
             logger.log(f"证据质量：{len(sources) - len(result.sources)}/{len(sources)} 条来源被剔除。")
         emit("quality", "end", kept=len(result.sources), total=len(sources),
              status=quality.status, batch=batch_no, entries=[v.to_dict() for v in verdicts],
-             accepted=sum(verdict.status == STATUS_ACCEPTED for _, verdict in kept))
+             accepted=sum(verdict.status == STATUS_ACCEPTED for _, verdict in kept),
+             low_weight=sum(verdict.status == STATUS_LOW_WEIGHT for _, verdict in kept))
         return quality
 
     def summary(self) -> dict:

@@ -1,5 +1,6 @@
 ﻿"""Reverse image search through Serper's Google Lens endpoint."""
 import hashlib
+import os
 import time
 from pathlib import Path
 
@@ -8,10 +9,13 @@ import yaml
 
 from config.globals import api_keys
 from factcheck.common import logger
+from factcheck.common.events import emit
 from factcheck.common.misc import ImageQuery, WebSource
+from factcheck.temporary_host import HostingError, cleanup_pending, temporary_url
 from factcheck.tools.search.common import ReverseSearchResult
 from factcheck.tools.search.remote_search_api import RemoteSearchAPI, scrape
 from factcheck.utils.image_match import compare_images
+from .lens_candidate import compare_candidate
 from .source_filter import ExcludedSource, check_content, check_url
 
 IMAGE_HOST_CONFIG_PATH = Path("config/image_host.yaml")
@@ -21,17 +25,18 @@ SERPER_LENS_ENDPOINT = "https://google.serper.dev/lens"
 class SerperLensAPI(RemoteSearchAPI):
     """Reverse image search via Google Lens, served by Serper.
 
-    Serper only accepts publicly reachable image URLs, so a local image is mapped to
-    its copy in the image host repository configured in ``config/image_host.yaml``.
-    When the image is not published there, the search is skipped with a warning
-    instead of breaking the fact-check.
+    Use a verified existing repository image by default. Only the explicitly
+    selected local image may be published as a temporary Release attachment.
     """
     name = "serper_lens"
+    cache_version = "v4"  # Do not reuse pages reduced to a recommendation card.
     last_error: str | None = None
     last_kind: str | None = None   # "missing" | "mismatch" | "error"
 
-    def __init__(self, activate_cache: bool = True, timeout: int = 90, **kwargs):
+    def __init__(self, activate_cache: bool = True, timeout: int = 90, temporary_image=None, **kwargs):
         super().__init__(activate_cache=activate_cache, **kwargs)
+        cleanup_pending()
+        self.temporary_image = temporary_image or os.environ.get("FACTCHECK_TEMP_IMAGE_PATH")
         if not api_keys.get("serper_api_key"):
             raise ValueError("No Serper API key provided. Add it to config/api_keys.yaml")
         self.api_key = api_keys["serper_api_key"]
@@ -172,11 +177,25 @@ class SerperLensAPI(RemoteSearchAPI):
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            logger.warning(f"Serper Lens request failed: {e}")
+            logger.warning(f"Serper Lens request failed: {type(e).__name__}")
             return None
 
     def _call_api(self, query: ImageQuery) -> ReverseSearchResult:
         assert query.image, "An image is required for reverse image search."
+
+        if self.temporary_image:
+            if Path(self.temporary_image).resolve() != Path(query.image.path_to_file).resolve():
+                result = self._empty_result(query)
+                result.skip_reason = "仅允许临时托管本次指定的原始配图"
+                return result
+            try:
+                with temporary_url(query.image, self._hosting_event) as url:
+                    payload = self._lens_payload(url, query)
+            except (HostingError, OSError) as exc:
+                reason = str(exc) if isinstance(exc, HostingError) else "无法写入临时托管或清理记录"
+                self._hosting_event("error", reason)
+                return self._failed(query, reason)
+            return self._finish(payload, query)
 
         public_url = self._resolve_public_url(query.image)
         if public_url is None:
@@ -192,11 +211,24 @@ class SerperLensAPI(RemoteSearchAPI):
             logger.warning(f"Reverse image search skipped: {reason}")
             return result
 
+        return self._finish(self._lens_payload(public_url, query), query)
+
+    @staticmethod
+    def _hosting_event(stage, message):
+        emit("tool", "hosting", stage=stage, message=message)
+        log = logger.warning if stage in ("error", "pending") else logger.log
+        log(message)
+
+    def _failed(self, query, reason):
+        result = self._empty_result(query)
+        result.failed = True
+        result.host_error = reason
+        return result
+
+    def _lens_payload(self, public_url, query):
         payload = self._request(public_url, query)
-        if payload is None:
-            result = self._empty_result(query)
-            result.failed = True   # a tool error, not "no matches"
-            return result
+        if not isinstance(payload, dict):
+            return None
 
         # The endpoint occasionally answers with an empty match set for a valid image;
         # one retry recovers most of those cases at the cost of a single extra call.
@@ -204,9 +236,13 @@ class SerperLensAPI(RemoteSearchAPI):
             logger.log("Reverse image search returned no matches; retrying once.")
             time.sleep(2)
             retry_payload = self._request(public_url, query)
-            if retry_payload is not None:
+            if isinstance(retry_payload, dict):
                 payload = retry_payload
+        return payload
 
+    def _finish(self, payload, query):
+        if payload is None:
+            return self._failed(query, "Serper Lens 请求失败")
         return self._parse_results(payload, query)
 
     @staticmethod
@@ -222,7 +258,7 @@ class SerperLensAPI(RemoteSearchAPI):
             url = item.get("link") or item.get("url")
             if not url:
                 continue
-            title = item.get("title") or "Image match"
+            title = item.get("title") or "Possible visual match"
             summary_text = item.get("snippet") or item.get("description") or ""
             try:
                 check_url(url)
@@ -233,11 +269,12 @@ class SerperLensAPI(RemoteSearchAPI):
                 continue
             url = getattr(scraped, "source_url", url)
             content = str(scraped) if scraped else summary_text or title
-            sources.append(WebSource(url=url,
-                                     title=title,
-                                     content=content,
-                                     query=query,
-                                     rank=len(sources) + 1))
+            source = WebSource(url=url, title=title,
+                               content=[*getattr(scraped, "downloaded_images", []), content],
+                               query=query, rank=len(sources) + 1)
+            markdown = getattr(scraped, "page_markdown", str(scraped or ""))
+            source.image_comparison = compare_candidate(query, item, url, markdown)
+            sources.append(source)
 
         logger.log(f"Reverse image search returned {len(sources)} source(s).")
         return ReverseSearchResult(sources=sources, entities={}, best_guess_labels=[])
