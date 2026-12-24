@@ -1,4 +1,4 @@
-"""离线核对训练集和测试集。只读公开文字记录，--check-code 另查实测程序。"""
+"""离线核对开发集和测试集。只读公开文字记录，--check-code 另查实测程序。"""
 import argparse
 import csv
 import hashlib
@@ -11,7 +11,7 @@ from statistics import mean
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 LABELS = {"MISCAPTIONED": "图文错配", "REFUTED": "反驳", "SUPPORTED": "支持", "NEI": "证据不足"}
-GROUPS = (("训练集100条", "T", 100), ("测试集200条", "N", 200))
+GROUPS = (("开发集100条", "T", 100), ("测试集200条", "N", 200))
 
 
 def require(condition, msg):

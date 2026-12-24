@@ -170,12 +170,12 @@
     "code/factcheck/utils/utils.py": "e9521908ae16b072e4309d575181bfe2a1efd8389b5d00f75e11f7e869b7ad50"
   },
   "records": {
-    "验证样本/训练集100条.csv": "38c432c75dce8364eec6894d431ba91136155b9d415b8669367f0a7cdfa7049c",
-    "测试/训练集100条/计分预测.csv": "5b677d9c7a6f65a5563f040d0adaabcee21b70bd202a74518e9ebb1ee2a02179",
-    "测试/训练集100条/逐条结果.csv": "67f6faaec396414d8783264f49c642a99295a3fa65b6f41ff60df9b27ef6175c",
-    "测试/训练集100条/运行尝试.csv": "1b3de0019623da78b1c839533e6d2b97f88fcf98cd7222049ba5ab1a407394c5",
-    "测试/训练集100条/反搜补测.csv": "37e4929bbc5b6cd0366e66340f8512477f40279347261f6312eebda90b8f44aa",
-    "测试/训练集100条/评分.json": "5bc51774896c7bd7864984ceb356448d78b6c60d5cbe0adcd07a3c7c9e643cb2",
+    "验证样本/开发集100条.csv": "38c432c75dce8364eec6894d431ba91136155b9d415b8669367f0a7cdfa7049c",
+    "测试/开发集100条/计分预测.csv": "5b677d9c7a6f65a5563f040d0adaabcee21b70bd202a74518e9ebb1ee2a02179",
+    "测试/开发集100条/逐条结果.csv": "67f6faaec396414d8783264f49c642a99295a3fa65b6f41ff60df9b27ef6175c",
+    "测试/开发集100条/运行尝试.csv": "1b3de0019623da78b1c839533e6d2b97f88fcf98cd7222049ba5ab1a407394c5",
+    "测试/开发集100条/反搜补测.csv": "37e4929bbc5b6cd0366e66340f8512477f40279347261f6312eebda90b8f44aa",
+    "测试/开发集100条/评分.json": "5bc51774896c7bd7864984ceb356448d78b6c60d5cbe0adcd07a3c7c9e643cb2",
     "验证样本/测试集200条.csv": "34e9282d762dbe8d2e7f7840ae8ec664182f3cdebbafcabbdf379163c5b839f7",
     "测试/测试集200条/计分预测.csv": "84a94f8c108373b8269103e27714eff8391c83804de90f6c68842a1c91cadf3f",
     "测试/测试集200条/逐条结果.csv": "eba8b6b95b1df3193411c0ba1a8de93730194b4ffc2dae30f4e30b11cde1f334",
