@@ -63,3 +63,7 @@ Desktop.ini
 /验证样本/*.zip
 /验证样本/DEFAME-200/
 /验证样本/当前实验/
+
+# The sample tables are public. Keep the original images local.
+/测试/开发集100条/images/
+/测试/测试集200条/images/

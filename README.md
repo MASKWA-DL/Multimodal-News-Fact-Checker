@@ -4,22 +4,22 @@
 
 **The system correctly classified 123 of 200 test cases (61.5%).** It produced 199 valid decisions. One unfinished case stayed in the denominator. Macro F1 was 0.577.
 
-[开发与测试总览](测试/小样本测试与最终验收报告.md) · [调试过程与理由](ADR.md#第六章-开发集调试记录) · [测试结果](测试/测试集200条/README.md) · [样本与来源](验证样本/README.md)
+[各阶段验收与 Git 版本](测试/README.md) · [最终效果验证](测试/第6阶段-效果验证/效果验证报告.md) · [调试过程与理由](ADR.md#第六章-开发集调试记录) · [测试结果](测试/第6阶段-效果验证/效果验证报告.md#测试集四类表现) · [样本与来源](验证样本/README.md)
 
 | Set | Completed | Correct | Accuracy | Macro F1 |
 |---|---:|---:|---:|---:|
-| [Development set](测试/开发集100条/README.md) | 100/100 | 71/100 | 71.0% | 0.675 |
-| [Test set](测试/测试集200条/README.md) | 199/200 | 123/200 | 61.5% | 0.577 |
+| [Development set](测试/第6阶段-效果验证/效果验证报告.md#开发集调试结果) | 100/100 | 71/100 | 71.0% | 0.675 |
+| [Test set](测试/第6阶段-效果验证/效果验证报告.md#测试集四类表现) | 199/200 | 123/200 | 61.5% | 0.577 |
 
 We used the 100 development cases to refine prompts and check the pipeline. Model weights stayed fixed. The development score is a diagnostic measure. We report system performance on the 200 test cases. Both sets draw from AVerImaTeC, VERITE and MOCHEG using 40% miscaptioned, 20% refuted, 20% supported and 20% insufficient-evidence cases. These results describe the selected samples. Some results were visible during development.
 
-To verify the [tested files](测试/实测版本.json) and recalculate both scores, run this command from the repository root with Python 3.10 or later. It needs no API keys, images or network access.
+To verify the [tested files](测试/第6阶段-效果验证/实测版本清单.json) and recalculate both scores, run this command from the repository root with Python 3.10 or later. It needs no API keys, images or network access.
 
 ```powershell
-python -X utf8 测试/复核实验评分.py --check-code
+python -X utf8 测试/第6阶段-效果验证/离线复核评分.py --check-code
 ```
 
-[Run locally](code/README.md) · [Implementation](架构与流程实现.md) · [Project plan](plan.md) · [Test records](测试/测试集200条/逐条结果.csv)
+[Run locally](code/README.md) · [Implementation](架构与流程实现.md) · [Project plan](plan.md) · [Test records](测试/第6阶段-效果验证/评分记录/测试集-逐条结果.csv)
 
 # Project Background
 
