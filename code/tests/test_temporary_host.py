@@ -32,6 +32,13 @@ class TemporaryHostTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.journal = self.root / "journal"
+        self.config = self.root / "api_keys.yaml"
+        self.repo = "example-owner/news-images"
+        self.repo_url = f"https://api.github.com/repos/{self.repo}"
+        self.api = f"{self.repo_url}/releases"
+        self.upload = f"https://uploads.github.com/repos/{self.repo}/releases"
+        self.download = f"https://github.com/{self.repo}/releases/download/lens-temporary/"
+        self.metadata = {"full_name": self.repo, "private": False, "visibility": "public"}
         self.log = self.root / "events.jsonl"
         self.photo = SimpleNamespace(path_to_file=self.root / "secret-name.jpg",
                                      image=PILImage.new("RGB", (17, 8), "orange"))
@@ -40,10 +47,11 @@ class TemporaryHostTests(unittest.TestCase):
         self.github = Mock(side_effect=self.github_response)
         self.public = Mock(side_effect=lambda url, **kwargs: SimpleNamespace(status_code=200, content=self.png))
         for p in (patch.object(host, "JOURNAL", self.journal),
-                  patch.object(host, "github_token", return_value="offline-token"),
+                  patch.object(host, "CONFIG", self.config),
                   patch.object(remote_search_api, "temp_dir", self.root),
                   patch.dict(api_keys, serper_api_key="offline-search"),
-                  patch.dict(os.environ, FACTCHECK_EVENT_LOG=str(self.log), FACTCHECK_TEMP_IMAGE_PATH=""),
+                  patch.dict(os.environ, FACTCHECK_EVENT_LOG=str(self.log), FACTCHECK_TEMP_IMAGE_PATH="",
+                             FACTCHECK_GITHUB_IMAGE_REPO=self.repo, FACTCHECK_GITHUB_IMAGE_TOKEN="offline-token"),
                   patch.object(requests, "request", self.github),
                   patch.object(requests, "get", self.public),
                   patch("time.sleep")):
@@ -57,18 +65,22 @@ class TemporaryHostTests(unittest.TestCase):
     def github_response(self, method, url, **kwargs):
         self.assertFalse(kwargs["allow_redirects"])
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer offline-token")
-        if url == f"{host.API}/tags/{host.TAG}":
+        if url == self.repo_url:
+            return reply(200, self.metadata)
+        if url == f"{self.api}/tags/{host.TAG}":
             return reply(200, self.release)
-        if url == f"{host.UPLOAD}/111/assets":
+        if url == f"{self.upload}/111/assets":
             self.png = kwargs["data"]
             self.assertEqual(kwargs["headers"]["Content-Type"], "image/png")
-            self.assertTrue(list(self.journal.glob("*.pending")))
+            marker, = self.journal.glob("*.pending")
+            self.assertEqual(marker.read_text("ascii"), self.repo)
             asset = {"name": kwargs["params"]["name"], "id": 222}
             self.assets.append(asset)
             return reply(201, asset)
-        if url == f"{host.API}/111/assets":
+        if url == f"{self.api}/111/assets":
             return reply(200, self.assets)
         if method == "DELETE":
+            self.assertTrue(url.startswith(f"{self.api}/assets/"))
             self.deleted.append(int(url.rsplit("/", 1)[1]))
             return reply(204)
         raise AssertionError((method, url))
@@ -76,7 +88,7 @@ class TemporaryHostTests(unittest.TestCase):
     def test_upload_once_for_retry_delete_before_parsing(self):
         def lookup(url, query):
             self.assertFalse(self.deleted)
-            self.assertTrue(url.startswith(host.DOWNLOAD))
+            self.assertTrue(url.startswith(self.download))
             self.assertRegex(url.split("/")[-1], host.NAME)
             return {"organic": []}
         def parse(payload, query):
@@ -100,10 +112,10 @@ class TemporaryHostTests(unittest.TestCase):
                          ["uploading", "ready", "deleted"])
 
     def test_first_upload_creates_dedicated_prerelease(self):
-        self.github.side_effect = [reply(404), reply(201, self.release)]
-        self.assertEqual(host._release("fake", create=True), 111)
+        self.github.side_effect = [reply(200, self.metadata), reply(404), reply(201, self.release)]
+        self.assertEqual(host._release(host.release_target(), create=True), 111)
         req = self.github.call_args
-        self.assertEqual(req.args, ("POST", host.API))
+        self.assertEqual(req.args, ("POST", self.api))
         self.assertTrue(req.kwargs["json"]["prerelease"])
         self.assertEqual(req.kwargs["json"]["tag_name"], host.TAG)
 
@@ -144,7 +156,7 @@ class TemporaryHostTests(unittest.TestCase):
     def test_lost_upload_response_uses_marker_to_find_asset(self):
         def lose_response(method, url, **kw):
             response = self.github_response(method, url, **kw)
-            if url.startswith(host.UPLOAD):
+            if url.startswith(self.upload):
                 raise requests.Timeout()
             return response
         self.github.side_effect = lose_response
@@ -161,9 +173,111 @@ class TemporaryHostTests(unittest.TestCase):
         self.lens.temporary_image = self.root / "other.png"
         self.assertTrue(self.lens._call_api(self.query).skip_reason)
         self.lens.temporary_image = self.photo.path_to_file
-        with patch.object(host, "github_token", return_value=""):
+        with patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_TOKEN=""):
             self.assertTrue(self.lens._call_api(self.query).failed)
             self.assertIn("github_image_token", server._start_run("claim", "file.png", "xx", True)["error"])
+        self.github.assert_not_called()
+
+    def test_repo_and_token_from_local_config_with_environment_overrides(self):
+        self.config.write_text("github_image_repo: Alice/photo-release\ngithub_image_token: local-test\n", "utf8")
+        with patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_REPO="", FACTCHECK_GITHUB_IMAGE_TOKEN=""):
+            local = host.release_target()
+            self.assertEqual(local.repo, "Alice/photo-release")
+            self.assertEqual(local.token, "local-test")
+            self.assertNotIn(local.token, repr(local))
+        self.assertEqual(host.release_target().repo, self.repo)
+        self.assertEqual(host.release_target().token, "offline-token")
+        self.github.assert_not_called()
+
+    def test_no_implicit_repository_even_with_token(self):
+        with patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_REPO=""):
+            self.assertIn("github_image_repo", server._start_run("claim", "file.png", "xx", True)["error"])
+            result = self.lens._call_api(self.query)
+            self.assertTrue(result.failed)
+            self.assertIn("github_image_repo", result.host_error)
+        self.github.assert_not_called()
+        self.public.assert_not_called()
+
+    def test_invalid_config_never_contacts_github_or_echoes_sensitive_values(self):
+        for name in ["../other", "org/..", "https://github.com/a/b", "a/b/releases",
+                     "a/b.git", "org/secret?x=y", "org/b#test", "a/.", "/repo", "org/a%2fb"]:
+            with self.subTest(name=name), patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_REPO=name):
+                with self.assertRaises(host.HostingError) as caught:
+                    host.release_target()
+                self.assertNotIn(name, str(caught.exception))
+        with patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_REPO=""):
+            for content in ("- test", "github_image_token: [secret", "github_image_repo: 45"):
+                self.config.write_text(content, "utf8")
+                with self.assertRaises(host.HostingError) as caught:
+                    host.release_target()
+                self.assertNotIn("secret", str(caught.exception))
+        self.github.assert_not_called()
+
+    def test_wrong_or_unavailable_destination_never_publishes(self):
+        for response in [reply(200, dict(self.metadata, private=True, visibility="private")),
+                         reply(200, dict(self.metadata, archived=True)),
+                         reply(200, dict(self.metadata, full_name="other/repo")),
+                         reply(403), reply(404)]:
+            self.github.reset_mock()
+            self.github.side_effect = [response]
+            with self.assertRaises(host.HostingError):
+                with host.temporary_url(self.photo, Mock()):
+                    self.fail("must not yield a URL")
+            self.assertEqual(self.github.call_count, 1)
+            self.assertEqual(self.github.call_args.args, ("GET", self.repo_url))
+        self.public.assert_not_called()
+        self.assertFalse(list(self.journal.glob("*.pending")))
+
+    def test_recovery_never_uses_a_different_repository_or_forgets_legacy_markers(self):
+        self.journal.mkdir()
+        marker = self.journal / ("lens-" + "b"*32 + ".png.pending")
+        marker.write_text(self.repo.upper(), "ascii")
+        legacy = self.journal / ("lens-" + "c"*32 + ".png.pending")
+        legacy.touch()
+        os.utime(marker, (1, 1))
+        os.utime(legacy, (1, 1))
+        self.assets = [{"name": marker.stem, "id": 96}, {"name": legacy.stem, "id": 97}]
+        with patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_REPO="other/new"):
+            host.cleanup_pending()
+        self.github.assert_not_called()
+        host.cleanup_pending()
+        self.assertEqual(self.deleted, [96])
+        self.assertTrue(legacy.exists())
+        self.assertFalse(marker.exists())
+        with patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_REPO=host.LEGACY_REPO):
+            self.github.side_effect = [reply(200, self.release), reply(200, self.assets), reply(204)]
+            host.cleanup_pending()
+            self.assertEqual(self.github.call_args.args,
+                             ("DELETE", f"https://api.github.com/repos/{host.LEGACY_REPO}/releases/assets/97"))
+        self.assertFalse(legacy.exists())
+
+    def test_target_cannot_change_between_upload_and_delete(self):
+        with host.temporary_url(self.photo, Mock()) as url:
+            self.assertTrue(url.startswith(self.download))
+            os.environ["FACTCHECK_GITHUB_IMAGE_REPO"] = "other/new"
+        self.assertEqual(self.github.call_args.args, ("DELETE", f"{self.api}/assets/222"))
+
+    def test_public_repository_without_write_permission_stops_before_lens(self):
+        self.github.side_effect = [reply(200, self.metadata), reply(404), reply(403)]
+        with patch.object(self.lens, "_request") as lens:
+            result = self.lens._call_api(self.query)
+        self.assertTrue(result.failed)
+        self.assertIn("HTTP 403", result.host_error)
+        self.assertEqual(self.github.call_args.args, ("POST", self.api))
+        self.assertNotIn("offline-token", self.log.read_text("utf8"))
+        self.assertFalse(list(self.journal.glob("*.pending")))
+        self.public.assert_not_called()
+        lens.assert_not_called()
+
+    def test_unselected_temporary_host_needs_no_release_configuration(self):
+        with patch.dict(os.environ, FACTCHECK_GITHUB_IMAGE_REPO="", FACTCHECK_GITHUB_IMAGE_TOKEN=""):
+            self.lens.temporary_image = None
+            with patch.object(self.lens, "_resolve_public_url", return_value="https://example.org/photo.png"), \
+                    patch.object(self.lens, "_lens_payload", return_value={"organic": []}) as lookup, \
+                    patch.object(self.lens, "_finish") as finish:
+                self.lens._call_api(self.query)
+            lookup.assert_called_once_with("https://example.org/photo.png", self.query)
+            finish.assert_called_once()
         self.github.assert_not_called()
 
     def test_static_skip_and_host_error_reach_tool_end(self):
@@ -197,6 +311,7 @@ class TemporaryHostTests(unittest.TestCase):
                 rid = server._start_run("claim", "sample.jpg", base64.b64encode(b"test").decode(), consent)["run_id"]
                 env = start.call_args.kwargs["env"]
                 if consent:
+                    self.assertEqual(env["FACTCHECK_GITHUB_IMAGE_REPO"], self.repo)
                     self.assertEqual(Path(env["FACTCHECK_TEMP_IMAGE_PATH"]),
                                      (self.root/"input"/rid/"sample.jpg").resolve())
                 else:

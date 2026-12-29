@@ -19,7 +19,7 @@ from datetime import datetime
 import requests
 from filelock import FileLock
 from PIL import Image
-from factcheck.temporary_host import JOURNAL, cleanup_pending, github_token
+from factcheck.temporary_host import JOURNAL, TAG, HostingError, cleanup_pending, release_target
 
 # Prior experiment drivers import this name from this module. The offline
 # inspection command must work even without a local API configuration file.
@@ -183,7 +183,7 @@ def run(stage, key):
     config = dict(git=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                   files=files, inputs=panel, max_iterations=5, model="deepseek-flash", hash_seed=42,
                   tools=["web_search", "image_search", "reverse_search"], cache="per attempt",
-                  temporary_release="MASKWA-DL/factcheck-images/lens-temporary", python=sys.version)
+                  temporary_release=f"{release_target().repo}/{TAG}", python=sys.version)
     manifest = out / "manifest.json"
     if manifest.exists() and read(manifest) != config:
         raise RuntimeError("Inputs or implementation changed, refusing to mix runs")
@@ -250,8 +250,12 @@ if __name__ == "__main__":
         items, _ = load_cases(folder / "inputs", args.stage)
         print("Input list and image checksums verified.")
         raise SystemExit(0)
-    if Path.cwd() != ROOT or not github_token() or not sys.stdin.isatty():
-        raise SystemExit("Check working directory, GitHub token and interactive terminal")
+    if Path.cwd() != ROOT or not sys.stdin.isatty():
+        raise SystemExit("Check working directory and interactive terminal")
+    try:
+        os.environ["FACTCHECK_GITHUB_IMAGE_REPO"] = release_target().repo
+    except HostingError as exc:
+        raise SystemExit(str(exc)) from None
     OUT.mkdir(parents=True, exist_ok=True)
     with FileLock(str(OUT / "batch.lock"), timeout=0):
         secret = getpass.getpass("DeepSeek (hidden): ").strip()

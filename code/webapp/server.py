@@ -74,9 +74,11 @@ def _start_run(claim: str, image_name: str, image_b64: str, temporary_host: bool
             return {"error": "busy", "active": _active_run["run_id"]}
 
         if temporary_host:
-            from factcheck.temporary_host import github_token
-            if not github_token():
-                return {"error": "临时托管需要在本机 config/api_keys.yaml 配置 github_image_token。"}
+            from factcheck.temporary_host import HostingError, release_target
+            try:
+                target = release_target()
+            except HostingError as exc:
+                return {"error": str(exc)}
 
         run_dir = make_run_dir(base=RUNS_DIR)
         run_id = run_dir.name
@@ -90,6 +92,7 @@ def _start_run(claim: str, image_name: str, image_b64: str, temporary_host: bool
         # A server's CLI environment never opts a browser submission into publication.
         env.pop("FACTCHECK_TEMP_IMAGE_PATH", None)
         if temporary_host:
+            env["FACTCHECK_GITHUB_IMAGE_REPO"] = target.repo
             env["FACTCHECK_TEMP_IMAGE_PATH"] = str(image_path.resolve())
         env["FACTCHECK_EVENT_LOG"] = str(run_dir / "events.jsonl")
         env["PYTHONUTF8"] = "1"
