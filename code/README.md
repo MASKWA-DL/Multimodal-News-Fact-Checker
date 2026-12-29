@@ -1,14 +1,16 @@
 # 运行说明
 
-[网页工作台](#十一网页工作台)和命令行样例共用核验逻辑。[实验记录](../测试/第6阶段-效果验证/效果验证报告.md)包括 100 条开发样本和 200 条测试样本。开发集用于检查程序和提示词，测试集判对 123/200（61.5%）。
+[网页工作台](#十一网页工作台)和命令行样例共用核验逻辑。当前版本增加了[新闻要素索引](#四查看结果)。[第 6 阶段实验记录](../测试/第6阶段-效果验证/效果验证报告.md)中的开发集 100 条、测试集 200 条均使用调整前的程序，测试集判对 123/200（61.5%）。
 
 > 下文命令均在 `code/` 目录执行。核验程序用相对路径读取提示词和配置。
 
-**只复核成绩**时，运行以下命令即可。它检查 156 个实测程序文件和两组评分记录，使用 Python 标准库，无需启动工作台、配置密钥或下载原图。
+**只复核历史成绩**时，运行以下命令。它读取原有样本表和评分记录，使用 Python 标准库，无需启动工作台、配置密钥或下载原图。
 
 ```powershell
-python -X utf8 ../测试/第6阶段-效果验证/离线复核评分.py --check-code
+python -X utf8 ../测试/第6阶段-效果验证/离线复核评分.py
 ```
+
+**同时核对程序版本**时，在[历史版本 `ce9cf97`](https://github.com/MASKWA-DL/Multimodal-News-Fact-Checker/tree/ce9cf972c22904f33c391a9385ae476676c2f556)的独立副本中进入 `code/`，给上面的命令加上 `--check-code`。这个副本同时包含复核脚本和与实测清单一致的 156 个程序文件。在当前版本使用该参数会提示“文件已变化”。
 
 线上核验会使用模型和检索额度。批量运行还需要完整的本机图像和实验清单。仓库只提供[文字记录和图像摘要](../验证样本/README.md)，本机开发集浏览页沿用原始运行路径 `out/train-100/report.html`，测试集浏览页为 `out/test-200/report.html`。
 
@@ -46,6 +48,7 @@ serper_api_key: '<你的 Serper API 密钥>'
 - 直接在 Python 里调用时，用 `FactChecker(llm="deepseek")` 复用网页的模型配置。为兼容已有脚本，无参数的 `FactChecker()` 仍默认使用 `gpt_4o_mini`。
 - 默认关闭深度思考以缩短多轮核验的等待时间。报告中的费用按高峰期未命中缓存的单价估算，实际费用以 DeepSeek 开放平台账单为准。
 - `serper_api_key` 用于网页、图片和 Lens 反向检索。缺少该密钥时回退到 DuckDuckGo，可用动作受限，也可能遇到限流。
+- 只有需要[临时公开本地图片供 Lens 反搜](#临时反搜)时，才需要自己的公开图片仓库和 GitHub 令牌。克隆本项目不会获得原图片仓库的写入权限。
 - 该文件已被 `.gitignore` 排除，**不要提交**。
 
 ## 三、启动命令（Windows PowerShell）
@@ -96,7 +99,13 @@ out/fact-check/<运行标识>/
 
 `run_meta.json` 启动时登记 `running`，结束时记录 `completed`、`invalid_input`、`failed`、`interrupted` 或 `exited`。多主张入口在 `claim_NN/` 分别保存报告和 JSON，根目录记录已完成数量及失败位置。异常运行不能作为整次核验完成；已完成的单条结果可保留。
 
-报告结构：主张 → 动作记录 → 证据 → 推理 → 结论 → 核验理由。
+**怎样从新闻要素查回出处**
+
+1. 在 `report.md` 的“新闻要素与证据索引”中找到要素，例如 `F1 · 地点`。查看对应的支持、反对或背景来源编号，再到“来源清单”按编号找网址。
+2. 在 `result.json` 中查看 `fact_index`。每个要素的 `links` 保存来源编号 `source`、关系 `stance`、质检等级 `quality` 和原文片段 `quote`。用 `source` 匹配 `evidence[].quality.entry_id` 即可找到来源详情。
+3. 比较各轮 `rounds[].fact_index`，可以看到哪一轮补上了证据。若 `index_note` 有提示，请结合逐条来源复核。旧记录可能没有这些字段。
+
+“有直接证据”也可能指原文直接反对该要素。请查看引文方向，整条主张的结论以 `verdict` 为准。
 
 > 网页和单条样例先在 `_staging/` 生成报告，再发布到本次运行目录。发布时遇到同名文件会拒绝覆盖。失败或中断时先检查 `run_meta.json` 和 `run_record.json`，此时可能没有最终报告。
 
@@ -108,7 +117,8 @@ out/fact-check/<运行标识>/
 |---|---|
 | 计费 | 调用量需考虑重试，额度及金额以 Serper 账户为准；`stats.json` 的模型成本估算不包含搜索费用 |
 | 前提 | **Serper 只能读取公网图片地址**，本地文件不能直接反查 |
-| 做法 | 默认只查已有图片，也可单次允许 GitHub Release 临时托管 |
+| 已有公开副本 | 默认按 [`config/image_host.yaml`](config/image_host.yaml) 查找并核对已发布的同一张图，无需 GitHub 令牌 |
+| 只有本地图片 | 要通过 GitHub 临时托管这张图，请先配置自己的公开仓库，再单次授权上传。程序不会向项目作者的仓库自动上传 |
 
 ### 如何判断是否同图
 
@@ -122,24 +132,39 @@ out/fact-check/<运行标识>/
 
 ### 临时反搜
 
-1. 在 [GitHub 创建细粒度令牌](https://github.com/settings/personal-access-tokens/new)，只选择 `MASKWA-DL/factcheck-images`，将 **Contents** 设为 **Read and write**。在本机 `config/api_keys.yaml` 增加 `github_image_token: '你的令牌'`，或配置环境变量 `FACTCHECK_GITHUB_IMAGE_TOKEN`。不要把令牌发到聊天里或提交到 Git。
-2. 在工作台选图后勾选“允许本次反搜临时公开配图”。换图或成功提交后自动取消勾选。只有规划器调用反搜且检索缓存未命中时才上传。
-3. 在“证据检索”详情中查看上传和删除状态。只有待清理的附件会在启动工作台或初始化 Lens 时重试删除。
+**仓库只需创建一次，每次临时公开的是图片附件。** 只上传有权公开的图片。任何人都可能下载公开附件，GitHub 不保证自动过期，程序删除后第三方也可能保留副本。
 
-**附件会短暂公开。** 首次使用会在[图片仓库](https://github.com/MASKWA-DL/factcheck-images/releases)创建 `lens-temporary` 预发布及同名标签。系统上传随机命名的 PNG 副本，去除原文件名和 EXIF。反搜结束后删除附件，保留预发布和标签供下次使用。GitHub 不保证自动过期，第三方缓存也可能保留副本。仅处理有权公开的图片。
+1. [新建 GitHub 仓库](https://github.com/new)，例如 `factcheck-images`。选择 **Public**，勾选 **Add a README file** 建立默认分支。请使用专用仓库，避免给图片托管程序授予项目源码的写入权限。
+2. [创建细粒度令牌](https://github.com/settings/personal-access-tokens/new)。选择该仓库的所有者，在 **Only select repositories** 中只选刚建的图片仓库，将 **Contents** 设为 **Read and write**，用于创建 Release、上传及删除附件。
+3. 在本机 `code/config/api_keys.yaml` 中填写下面两项，保留已有的模型与 Serper 配置。将示例中的 `your-name` 换成实际用户名或组织名。仓库名不含网址、分支或 `.git` 后缀。
 
-在 `code/` 里可用下列命令检查托管。第一条会公开上传一张自动生成的色块图并尝试删除，不调用付费接口。第二条只重试清理。请保留 `out/temp/github-images/` 下的待清理记录，直到确认附件已删除。
+```yaml
+github_image_repo: 'your-name/factcheck-images'
+github_image_token: '替换为该仓库的细粒度令牌'
+```
+
+也可使用环境变量 `FACTCHECK_GITHUB_IMAGE_REPO` 和 `FACTCHECK_GITHUB_IMAGE_TOKEN`，分别优先于文件中的同名设置。修改环境变量后重启工作台。不要把令牌写进 `image_host.yaml`、聊天、报告或 Git。
+
+在 `code/` 目录执行本地检查，确认打印的仓库名正确。此命令不会联网或上传图片，也无法验证令牌权限。
 
 ```powershell
-.\venv\Scripts\python.exe -m factcheck.temporary_host --self-test
-.\venv\Scripts\python.exe -m factcheck.temporary_host
+.\venv\Scripts\python.exe -m factcheck.temporary_host --check-config
 ```
+
+在工作台选图后勾选“允许本次反搜临时公开配图”。换图或提交成功后勾选自动取消。只有实际反搜且缓存未命中时才上传。首次使用时程序会核对仓库是否公开，按需创建 `lens-temporary` 预发布和标签。请在“证据检索”中查看上传、核对与清理状态。
+
+| 需要检查什么 | 在 `code/` 目录执行 | 影响 |
+|---|---|---|
+| 验证真实上传和删除权限（可选） | `.\venv\Scripts\python.exe -m factcheck.temporary_host --self-test` | **会公开上传**一张生成的色块图，再匿名下载核对并尝试删除。不会调用模型或 Lens |
+| 补删待清理附件 | `.\venv\Scripts\python.exe -m factcheck.temporary_host` | 只处理本机登记且属于当前仓库的附件，保留预发布及标签 |
+
+**换仓库前请先清理旧附件。** 若删除失败，图片可能仍然公开。保留 `out/temp/github-images/` 中的记录，恢复对应仓库和令牌配置后执行补删命令，并到该仓库的 Releases 页面核对。旧版没有记录仓库名的空标记只对应历史仓库 `MASKWA-DL/factcheck-images`。配置或权限问题可先核对仓库名、可见性、令牌有效期和授权范围。
 
 命令行核验可将 `FACTCHECK_TEMP_IMAGE_PATH` 设为本次输入图片的完整路径。程序库调用时也可给 `serper_lens` 配置传入 `temporary_image`，逐条指定。网页只接受本次提交的 `temporary_host: true`，不会继承命令行的授权。
 
 ### 默认反搜
 
-已有公开图片的地址前缀写在 `config/image_host.yaml`。
+已有公开图片的地址前缀写在 `config/image_host.yaml`。这个设置只供默认反搜读取，不控制临时附件的上传目标。使用临时托管时无需事先把照片提交到 Git。
 
 ```yaml
 base_url: "https://raw.githubusercontent.com/<用户名>/<仓库>/main/images/"
@@ -270,7 +295,8 @@ $env:NLTK_DATA="$PWD\nltk_data"
 | 页面元素 | 说明 |
 |---|---|
 | 输入区 | 选择图片、填写主张，点击“开始核验” |
-| 协作流程 | 任务规划器居中，实线连接检索、质检、归纳、冲突检查、事实判定和报告生成。判定需要补查时，虚线指回规划器。点击服务器可旋转模型、查看职责和工作步骤，按轮次筛选样本记录，按 Esc 返回 |
+| 协作流程 | 绿色“继续检索”表示质检后继续执行本轮计划，状态栏显示本轮检索进度。蓝色“裁决回查”表示返回任务规划器，开始新一轮 |
+| 智能体详情 | 点击服务器查看职责和记录，可拖动旋转模型。点击“证据归纳”后选择轮次，查看各要素、引文和来源链接。按 Esc 返回。历史回放只显示当时保存的材料 |
 | 实时日志 | 流式显示本次运行的 `log.txt`。模型请求与回复可单独查看 `model_communication.txt` |
 | 核验结果 | 查看中英文结论、判定依据、未解决的问题，打开报告和日志。点击“查看证据”可展开检索证据库，按质量筛选来源、摘要和理由 |
 | 核验记录 | 按新闻文本、时间、运行状态或结论查找本机最近 30 次运行。有事件文件的已完成记录可以暂停、继续或加速回放，不会再次调用模型或搜索接口 |
@@ -285,10 +311,17 @@ $env:NLTK_DATA="$PWD\nltk_data"
 
 ## 十二、离线回归与注意事项
 
-实测版 167 项离线测试通过，覆盖反搜、临时托管、网页正文与插图选择、图片归属、冲突复核、多人指认和分类边界。运行前按第二节创建本地配置。只做离线回归时可以保留空模板，首次运行逐项按回车跳过密钥输入。回归测试不调用付费接口，也不发布图片。实际模型表现另见[开发集结果](../测试/第6阶段-效果验证/效果验证报告.md#开发集调试结果)和[测试结果](../测试/第6阶段-效果验证/效果验证报告.md#测试集四类表现)。
+2026-12-29 [临时仓库配置复测](../测试/补充复测/02-临时图片仓库配置.md)后全量离线测试通过 181 项，含 19 项托管测试。此前[新闻要素索引与协作流程复测](../测试/补充复测/01-新闻要素索引与协作流程.md)通过 173 项，第 6 阶段实测版当时通过 167 项。运行前按第二节创建本地配置。只做离线回归时可以保留空模板，首次运行逐项按回车跳过密钥输入。回归测试不调用付费接口，也不发布图片。
 
 ```powershell
-.\venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
+# 全量离线回归
+.\venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p "test_*.py"
+
+# 只检查新闻要素索引及两轮协作
+.\venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p "test_fact_index.py"
+
+# 模拟 GitHub 上传、校验和清理，不会发布图片
+.\venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p "test_temporary_host.py"
 ```
 
 在无交互的 PowerShell 终端使用空模板时，可以显式向配置提示传递空行。
