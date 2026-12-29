@@ -6,7 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
+from factcheck.temporary_host import ReleaseTarget
 from scripts import blind_batch as b
+
+OFFLINE_TARGET = ReleaseTarget("example-owner/test-images", "offline-token")
 
 
 class BatchTests(unittest.TestCase):
@@ -22,7 +25,11 @@ class BatchTests(unittest.TestCase):
         self.panel = {"images": {c["id"]: b.digest(inputs / c["image"]) for c in self.cases}}
         self.calls = []
         self.fail = False
+        revision = patch.object(b.subprocess, "check_output", return_value="offline")
+        revision.start()
+        self.addCleanup(revision.stop)
         for name, value in (("OUT", self.out), ("version", lambda: {}),
+                            ("release_target", lambda: OFFLINE_TARGET),
                             ("load_cases", lambda *_: (self.cases, self.panel)),
                             ("cleanup", lambda: None), ("balances", lambda _: {"serper": 10}),
                             ("run_worker", self.worker)):
@@ -55,6 +62,9 @@ class BatchTests(unittest.TestCase):
         self.fail = True
         with self.assertRaisesRegex(RuntimeError, "Paused on failure"):
             b.run("pilot", "")
+        manifest = b.read(self.out / "pilot/manifest.json")
+        self.assertEqual(manifest["temporary_release"], "example-owner/test-images/lens-temporary")
+        self.assertNotIn(OFFLINE_TARGET.token, json.dumps(manifest))
         csv_path = self.out/"pilot/predictions.csv"
         rows = list(csv.DictReader(csv_path.read_text().splitlines()))
         self.assertEqual((rows[-1]["status"], rows[-1]["verdict"]), ("failed", ""))
@@ -121,6 +131,7 @@ class CurrentSplitTests(unittest.TestCase):
         old = self.root / "out/defame-200"
         with (patch.object(b, "OUT", old), patch.object(b, "DATA", self.root / "test"),
               patch.object(b, "version", return_value={}),
+              patch.object(b, "release_target", return_value=OFFLINE_TARGET),
               patch.object(b.subprocess, "check_output", return_value="offline"),
               patch.object(b, "cleanup"), patch.object(b, "balances", return_value={}),
               patch.object(b, "run_worker", side_effect=InterruptedError) as worker,
