@@ -118,18 +118,25 @@ h3{font-size:20px;margin:12px 0 6px}
 .flowLegend span{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .flowLegend i{display:block;width:20px;height:0;border-top:2px solid #88a8d6}
 .flowLegend .returnKey{border-top:2px dashed #6487eb}
+.flowLegend .batchKey{border-top:2px dashed #159a8a}
 #row{position:relative;height:clamp(385px,calc(27cqw + 168px),500px);--size:clamp(90px,12.6cqw,154px)}
 #ground{position:absolute;width:100%;height:100%;inset:0;overflow:visible;pointer-events:none}
 .track{stroke:#91add7;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none;vector-effect:non-scaling-stroke}
 .track.return{stroke:#789cfa;stroke-dasharray:5 6}
+.track.batch{stroke:#37a99c;stroke-dasharray:4 5}
 .track.passed{stroke:#56bda6}
 .track.on{stroke:#245bf6;stroke-width:3;stroke-dasharray:7 7;animation:flowAlong 1.2s linear infinite}
+.track.batch.on{stroke:#008573;animation-duration:.85s}
+.track.passed[data-to="quality"]{animation:checkedBatch .65s ease-out}
+@keyframes checkedBatch{from{stroke:#245bf6;stroke-width:3}to{stroke:#56bda6;stroke-width:2}}
 @keyframes flowAlong{to{stroke-dashoffset:-42}}
 .path{position:absolute;transform:translate(-50%,-50%);pointer-events:none;white-space:nowrap;text-align:center}
 .path>span{display:block;font-size:12px;font-weight:550;color:#5b7090;padding:3px 10px;background:#fbfdff;border:1px solid #d9e4f5;border-radius:20px}
 #loopLabel .shortReason{display:none}
 #loopLabel{color:#2659be;border-color:#cadafa;background:#f3f7ff}
 .path.on>span,#loopU.on>span{color:white;border-color:var(--blue);background:var(--blue)}
+#batchLoop>span{color:#087869;border-color:#b3e4d9;background:#effbf8;padding:3px 7px}
+#batchLoop.on>span{color:white;border-color:#008573;background:#008573;box-shadow:0 2px 12px #00857330}
 .node{
   display:block;position:absolute;width:var(--size);height:var(--size);transform:translate(-50%,-50%);
   isolation:isolate;overflow:visible;font-size:15px;font-weight:650;line-height:1.4;outline-offset:0
@@ -152,6 +159,7 @@ h3{font-size:20px;margin:12px 0 6px}
   background:#fbfdff;border-radius:8px;line-height:1.45;text-align:center;padding:2px 8px;transition:color .2s
 }
 .node .act{display:block;margin-top:2px;color:#607491;font-size:12px;font-weight:400}
+#node-actor .caption{padding-inline:0}
 .node .act:empty:after{content:attr(data-label)}
 .node.leader .caption{top:102%;font-size:18px;color:#194ec8}
 .node.leader .act{font-size:13px}
@@ -165,6 +173,9 @@ h3{font-size:20px;margin:12px 0 6px}
 @keyframes receipt{from{box-shadow:0 0 24px #17b08e88}}
 @keyframes blink{50%{opacity:.28}}
 @container(max-width:1170px){#toJudge{display:none}}
+@container (850px < width <= 1050px){
+  #batchLoop>span{padding-inline:4px}
+}
 @container(max-width:950px){
   .node .caption{font-size:14px;padding-inline:4px}
   .node.leader:before{top:-11%}
@@ -173,7 +184,14 @@ h3{font-size:20px;margin:12px 0 6px}
   .path>span{padding:3px 6px}
   .flowLegend{right:12px;top:9px;gap:10px}
 }
-@container(min-width:581px) and (max-width:720px){
+@container (580px < width <= 850px){
+  #batchLoop>span{padding:4px 2px;writing-mode:vertical-rl;letter-spacing:.05em}
+  #node-actor .act:not(:empty){width:max-content;max-width:13.4cqw;white-space:normal}
+}
+@container(max-width:700px){
+  #node-actor .act:before{display:none}
+}
+@container (580px < width <= 720px){
   #row{--size:12.5cqw}
   .node.leader{--size:19cqw}
   .node.leader:before{top:-16%}
@@ -181,7 +199,7 @@ h3{font-size:20px;margin:12px 0 6px}
   .node .caption{font-size:13px;padding-inline:2px}
   .node .act{font-size:11px}
   .node .act:not(:empty){max-width:17cqw;white-space:normal}
-  #node-summarizer .act:not(:empty){white-space:nowrap;max-width:none}
+  #node-planner .act:not(:empty),#node-summarizer .act:not(:empty){white-space:nowrap;max-width:none}
   #loopLabel{padding:3px 5px;font-size:11px}
   #loopLabel .longReason{display:none}
   #loopLabel .shortReason{display:inline}
@@ -193,7 +211,11 @@ h3{font-size:20px;margin:12px 0 6px}
   .node.leader .caption{top:101%}
   .node .act:not(:empty){white-space:normal;width:max-content;max-width:37cqw}
   .node.leader .act{font-size:12px}
-  .flowLegend{left:0;right:0;justify-content:center;gap:22px}
+  .flowLegend{left:0;right:0;justify-content:center;gap:clamp(5px,3cqw,16px)}
+  .flowLegend span{gap:4px}
+  .flowLegend i{width:14px}
+  #batchLoop>span{padding:5px 2px;writing-mode:vertical-rl;letter-spacing:.08em}
+  #node-actor .act:not(:empty){max-width:26cqw}
   #loopLabel{white-space:normal;width:5.6em;padding:4px;line-height:1.5;text-wrap:balance}
   .node.leader:before{top:auto;bottom:calc(100% - 2px)}
 }
@@ -272,6 +294,19 @@ select{font:inherit;font-size:13px;color:#345789;border-radius:8px;border:1px so
 .record p{color:#415779;white-space:pre-wrap;margin-top:5px}
 .record a{display:inline;text-decoration:underline;text-underline-offset:3px}
 .record .meta{font-size:12px;color:#6b82a2}
+.factList{display:grid;gap:8px;margin-top:10px}
+.factItem{background:#f8faff;border:1px solid #dfe8f7;border-radius:10px;padding:11px 13px;min-width:0}
+.factHead,.factSource{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12px}
+.factHead b{color:#285cbb;font-size:13px}
+.factHead span{margin-left:auto;color:#317364}
+.factItem[data-coverage="disputed"] .factHead span{color:#b54348}
+.factItem[data-coverage="gap"] .factHead span,.factItem[data-coverage="background"] .factHead span{color:#92600e}
+.factItem p{margin:3px 0 0;color:#1c365d;font-weight:550}
+.factItem blockquote{margin:8px 0 0;padding:6px 0 0;border-top:1px solid #e2eaf7;color:#405878;font-size:13px}
+.factSource{color:#516780;margin-bottom:3px}
+.factSource strong{color:#116f60}
+.factSource[data-stance="oppose"] strong{color:#ad3942}
+.factSource[data-stance="background"] strong{color:#76622c}
 @media(max-width:800px){
   .portrait{padding-inline:16px}
   #agentInfo{grid-template-columns:38% 1fr}
@@ -620,7 +655,7 @@ dialog::backdrop{background:#142b5540;backdrop-filter:blur(3px)}
           </div>
           <label class="temporary"><input id="temporaryHost" type="checkbox" autocomplete="off">
             <span>允许本次反搜临时公开配图
-              <small>按需上传至 GitHub Release，反搜后尝试删除。删除失败时仍公开，请勿上传敏感图片。</small>
+              <small>需配置自己的公开 GitHub 仓库。反搜后尝试删除附件，失败时仍公开。请勿上传敏感图片。</small>
             </span>
           </label>
           <p id="hint" role="alert" hidden></p>
@@ -704,7 +739,7 @@ dialog::backdrop{background:#142b5540;backdrop-filter:blur(3px)}
       <div class="switcher"><button id="prevAgent" aria-label="上一个智能体">‹</button><span id="agentNumber"></span><button id="nextAgent" aria-label="下一个智能体">›</button></div>
     </div>
     <div class="pipeline" id="pipeline">
-      <div class="flowLegend" aria-label="流程图图例"><span><i></i>执行主线</span><span><i class="returnKey"></i>条件回查</span></div>
+      <div class="flowLegend" aria-label="流程图图例"><span><i></i>执行主线</span><span><i class="batchKey"></i>质检后继续检索</span><span><i class="returnKey"></i>裁决回查</span></div>
       <div id="row">
         <svg id="ground" aria-hidden="true" preserveAspectRatio="none">
           <defs>
@@ -715,6 +750,7 @@ dialog::backdrop{background:#142b5540;backdrop-filter:blur(3px)}
           <g id="routes"></g>
         </svg>
         <div id="loopU" class="path"><span id="loopLabel"></span></div>
+        <div id="batchLoop" class="path" aria-label="本轮还有检索任务时，质检后继续检索"><span id="batchLabel">继续检索</span></div>
         <div id="toJudge" class="path"><span>本轮裁决</span></div>
         <div id="accumulate" class="path"><span>累计证据</span></div>
       </div>
@@ -790,8 +826,8 @@ dialog::backdrop{background:#142b5540;backdrop-filter:blur(3px)}
   <div class="head"><h2 id="guideTitle"><svg class="icon" aria-hidden="true"><use href="#help"/></svg> 使用说明</h2><button id="closeHelp" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#x"/></svg></button></div>
   <div class="guideText">
     <p>输入需要核实的新闻原文，选择一张相关图片。点击「开始核验」后，系统会将图文发送给 DeepSeek Flash，并按需调用搜索接口，可能产生费用。历史回放不调用这些接口。</p>
-    <p>点击智能体可查看阶段记录。默认只反查图片仓库中已有的匹配图片。勾选临时公开后，系统只在需要反搜时上传本次配图，随后尝试删除。在“证据检索”中查看清理状态。</p>
-    <p>在「协作流程」中，实线表示执行顺序，虚线表示冲突或缺证时返回规划。点击服务器查看步骤和推理记录，可按轮次筛选。按 Esc 返回协作图。</p>
+    <p>默认只反查已有的公开配图。如需临时上传，请先按 code/README.md 第五节配置自己的公开 GitHub 仓库和专用令牌。勾选后，系统只在需要反搜时上传本次配图，随后尝试删除。点击“证据检索”可查看清理状态。</p>
+    <p>在「协作流程」中，每次检索后都会质检。本轮还有检索任务时，沿绿色虚线继续检索，全部完成后进入证据归纳。蓝色虚线表示裁决后返回任务规划器。点击「证据归纳」可按轮次查看新闻要素、引文和缺口。按 Esc 返回协作图。</p>
     <p>点击结果中的「查看证据」查看来源和筛选理由。「核验记录」支持搜索与回放，可暂停或调速。「统计分析」展示本机最近的运行情况。</p>
   </div>
 </dialog>
@@ -808,9 +844,9 @@ function qualityReasons(q){
 const state = { runId:null, es:null, round:0, file:null, busy:false, runs:[], replay:null };
 const AGENTS = [
   ['planner','任务规划器','拆解主张 · 调度检索','结合新闻主张、已有证据和上一轮的裁决反馈，针对缺口或争议规划新的检索动作。'],
-  ['actor','证据检索','搜索图文来源','根据规划调用网页搜索、图片搜索或反向图片检索。'],
-  ['quality','证据质检','核对来源与查重','检查网址、正文和重复内容。只有标题或疑似转载的来源标为低权重参考，仅用于补充背景。'],
-  ['review','证据归纳','梳理本轮发现','归纳本轮检索得到的证据和推理，更新核验记录，供下一步判定使用。'],
+  ['actor','证据检索','按计划检索','按计划检索网页、图片或反查原图。每次检索后先质检，再提取保留来源的摘要。如果本轮还有检索任务，就按计划继续检索。'],
+  ['quality','证据质检','核对来源与查重','逐条检查网址、正文和重复内容。低权重来源只提供背景。本轮仍有检索动作时返回检索，全部完成后统一归纳。'],
+  ['review','证据归纳','按要素关联证据','提取主张中的主体、时间、地点、事件、原因、方式、数量和图文关联等要素。逐轮对照来源原文，标出支持、反对、背景和证据缺口。'],
   ['conflict','冲突检查','比对矛盾信息','每轮裁决前比对已采纳来源。优先复查争议双方和新增材料，未解决的冲突会交给裁决节点。'],
   ['judge','事实判定','评估证据支持度','结合累计证据和本轮冲突检查结果裁决。若有冲突或证据不足，反馈待查事实和检索建议。无新动作或达到轮次上限时停止回查。'],
   ['summarizer','报告生成','汇总结论与依据','整理最终结论、判定理由和证据来源，生成可查阅的核验报告。']
@@ -819,7 +855,7 @@ const workflows={
   planner:{steps:[['file','分析主张'],['scan','定位缺口'],['flow','分配任务']],output:'检索动作和规划理由'},
   actor:{steps:[['flow','接收任务'],['search','调用检索'],['stack','提取来源']],output:'候选网页、图片和相关摘要'},
   quality:{steps:[['globe','追溯出处'],['scan','检查内容'],['check','筛选去重']],output:'来源质量、采纳状态和筛选理由'},
-  review:{steps:[['stack','汇集证据'],['file','提炼事实'],['logs','更新记录']],output:'本轮证据摘要'},
+  review:{steps:[['file','拆解主张'],['stack','关联原文'],['scan','定位缺口']],output:'新闻要素索引和累计证据归纳'},
   conflict:{steps:[['stack','选取来源'],['scan','比对说法'],['scale','复查分歧']],output:'相互矛盾的来源和争议内容'},
   judge:{steps:[['stack','合并证据'],['scale','判断主张'],['flow','决定回查']],output:'本轮结论、判定依据和补查建议'},
   summarizer:{steps:[['scale','读取裁决'],['file','整理论据'],['check','生成报告']],output:'最终结论、理由和来源清单'}
@@ -1080,14 +1116,14 @@ AGENTS.forEach(([id,name,label],i)=>{
   $('row').appendChild(node);
   drawModel(node.querySelector('canvas'),id);
 });
-// The first three stages collect evidence on the left. The right branch
-// evaluates it. Only a judge feedback event activates the dashed return.
+// The left return is per action. The right return starts a new planning round.
 const wideView = {
   width:1200,height:480,
   points:{planner:[600,202],actor:[311,84],quality:[115,217],review:[311,349],conflict:[889,349],judge:[1085,217],summarizer:[889,84]},
   edges:[
     ['actor','M496 191 H458 Q434 191 434 167 V108 Q434 84 410 84 H381'],
     ['quality','M242 84 H139 Q115 84 115 108 V145'],
+    ['actor','M173 211 H188 Q205 211 205 194 V146 Q205 129 222 129 H251','batchLoop',[205,169]],
     ['review','M171 257 H181 Q205 257 205 281 V325 Q205 349 229 349 H241'],
     ['conflict','M381 349 H423 Q441 349 441 367 V396 Q441 414 459 414 H741 Q759 414 759 396 V367 Q759 349 777 349 H819','accumulate',[600,414]],
     ['judge','M959 349 H971 Q995 349 995 325 V281 Q995 257 1019 257 H1029','toJudge',[992,305]],
@@ -1101,6 +1137,7 @@ const compactView = {
   edges:[
     ['actor','M124 104 H103 Q83 104 83 124 V239'],
     ['quality','M83 391 V412'],
+    ['actor','M43 441 H32 Q17 441 17 425 V340 Q17 324 32 324 H37','batchLoop',[17,383]],
     ['review','M83 567 V593'],
     ['conflict','M134 650 H256','accumulate',[195,620]],
     ['judge','M307 593 V567','toJudge',[243,582]],
@@ -1108,7 +1145,7 @@ const compactView = {
     ['summarizer','M307 412 V391']
   ]
 };
-for(const [id,color] of [['activeTip','#245bf6'],['doneTip','#42b399'],['returnTip','#6487eb']]){
+for(const [id,color] of [['activeTip','#245bf6'],['doneTip','#42b399'],['returnTip','#6487eb'],['batchTip','#008573']]){
   const tip=$('tip').cloneNode(true);
   tip.id=id;
   tip.firstElementChild.setAttribute('stroke',color);
@@ -1129,19 +1166,23 @@ function drawView(view){
   Object.entries(points).forEach(([id,xy])=>place($('node-'+id),xy));
   $('routes').innerHTML = edges.map(([to,d,label,xy])=>{
     if(label) place($(label),xy);
-    return `<path class="track ${label==='loopU'?'return':''}" data-to="${to}" d="${d}" marker-end="url(#tip)"/>`;
+    const kind=label==='loopU'?'return':label==='batchLoop'?'batch':'';
+    return `<path class="track ${kind}" data-to="${to}" d="${d}" marker-end="url(#tip)"/>`;
   }).join('');
   highlightRoutes();
 }
 function highlightRoutes(){
   document.querySelectorAll('#routes [data-to]').forEach(path=>{
     const target = path.dataset.to;
-    const active = target==='planner' ? $('loopU').classList.contains('on') :
+    const batch=path.classList.contains('batch');
+    const active = batch ? $('batchLoop').classList.contains('on') :
+      target==='actor' ? state.batch?.stage==='first' :
+      target==='planner' ? $('loopU').classList.contains('on') :
       (target==='judge' && $('toJudge').classList.contains('on')) || $('node-'+target).classList.contains('active');
-    const passed=target!=='planner' && $('node-'+target).classList.contains('done');
+    const passed=!batch && target!=='planner' && $('node-'+target).classList.contains('done');
     path.classList.toggle('on',active);
     path.classList.toggle('passed',passed);
-    const tip=active?'activeTip':passed?'doneTip':target==='planner'?'returnTip':'tip';
+    const tip=batch?'batchTip':active?'activeTip':passed?'doneTip':target==='planner'?'returnTip':'tip';
     path.setAttribute('marker-end','url(#'+tip+')');
   });
 }
@@ -1247,7 +1288,9 @@ function setNode(id, on, text){
     el.classList.remove('done','failed');
     const name=AGENTS.find(a=>a[0]===id)[1];
     $('statusText').textContent=(state.replay?'回放 · ':'')+name;
-    $('activity').textContent=name+' · '+(text||'执行中');
+    const progress=id==='actor'||id==='quality'?batchPosition():'';
+    const stage=progress&&id==='actor'?'':name;
+    $('activity').textContent=[progress,stage,text||'执行中'].filter(Boolean).join(' · ');
     if(state.replay)$('waitTitle').textContent='回放第 '+state.round+' 轮 · '+name;
     else{
       $('waitTitle').textContent = id==='planner'?'正在规划核验任务':name+'中';
@@ -1265,6 +1308,26 @@ function setLoop(on,feedback){
   if(on)$('loopLabel').textContent=feedback?.reason==='conflict'?'冲突回查':'缺证回查';
   else resetLoopLabel();
 }
+function resetBatch(total=0){
+  state.batch={step:0,total,checked:false,stage:'idle'};
+  $('batchLoop').classList.remove('on');
+}
+function startBatch(ev){
+  const b=state.batch;
+  b.total=ev.total_actions||b.total;
+  b.step=ev.step||b.step+1;
+  const back=b.step>1 && b.checked;
+  b.stage=back?'return':b.step===1?'first':'search';
+  b.checked=false;
+  $('batchLoop').classList.toggle('on',back);
+  const quality=$('node-quality');
+  quality.classList.remove('done','active');
+  quality.querySelector('.act').textContent='';
+}
+function batchPosition({step,total}=state.batch){
+  return step?'本轮检索 '+(total?step+'/'+total:'第 '+step+' 次'):'';
+}
+resetBatch();
 const verdicts = {SUPPORTED:'有证据支持',REFUTED:'有证据反驳',MISCAPTIONED:'图文错配',NEI:'证据不足'};
 const statuses = {completed:'已完成',invalid_input:'输入无效',failed:'核验失败',running:'核验中',interrupted:'已中断',exited:'已退出'};
 const detail = {index:-1, run:null, events:[], report:null, request:0};
@@ -1641,10 +1704,10 @@ function presentTrace(){
   }
   const records=[],rounds=new Map();
   let round=0;
-  function add(title,body='',tag='',url=''){
+  function add(title,body='',tag='',url='',extra=''){
     const link=/^https?:\/\//i.test(url)?`<a href="${escapeText(url)}" target="_blank" rel="noopener noreferrer">查看来源 ↗</a>`:'';
     const content=linkedText(body);
-    const record=`<article class="record"><h4>${escapeText(title)}<small>${escapeText(tag)}</small></h4>${content?'<p>'+content+'</p>':''}${link}</article>`;
+    const record=`<article class="record"><h4>${escapeText(title)}<small>${escapeText(tag)}</small></h4>${content?'<p>'+content+'</p>':''}${link}${extra}</article>`;
     records.push(record);
     if(round){
       if(!rounds.has(round))rounds.set(round,[]);
@@ -1661,6 +1724,27 @@ function presentTrace(){
   const blocks=title=>reasons.filter(s=>typeof s==='string'&&s.split(/\r?\n/)[0].trim()==='## '+title)
     .map(s=>s.slice(s.indexOf('\n')+1).trim());
   const reviews=blocks('Elaboration');
+  const indexedRounds=new Set();
+  const sourceUrls=new Map((summary.evidence||[]).map(s=>[s.quality?.entry_id,s.url]));
+  function addIndex(record,tag){
+    const facts=record?.fact_index;
+    if(record?.index_note && record.index_note!==record.summary)add('索引提示',record.index_note,tag);
+    if(!Array.isArray(facts)||!facts.length)return;
+    indexedRounds.add(round);
+    const element={who:'主体',when:'时间',where:'地点',what:'事件',why:'原因',how:'方式',quantity:'数量',image:'图文关联'};
+    const status={covered:'有直接证据',disputed:'说法有分歧',gap:'缺少证据',background:'仅有背景'};
+    const stance={support:'支持',oppose:'反对',background:'背景'};
+    const items=facts.map(f=>{
+      const excerpts=f.links.map(ref=>{
+        const url=sourceUrls.get(ref.source);
+        const source='来源 '+escapeText(ref.source);
+        const link=/^https?:\/\//i.test(url)?`<a href="${escapeText(url)}" target="_blank" rel="noopener noreferrer">${source} ↗</a>`:source;
+        return `<blockquote><div class="factSource" data-stance="${escapeText(ref.stance)}"><strong>${escapeText(stance[ref.stance]||ref.stance)}</strong>${link}${ref.quality==='low_weight'?' · 低权重参考':''}</div>${escapeText(ref.quote)}</blockquote>`;
+      }).join('');
+      return `<section class="factItem" data-coverage="${escapeText(f.coverage)}"><div class="factHead"><b>${escapeText(f.id)} · ${escapeText(element[f.element]||f.element)}</b><span>${escapeText(status[f.coverage]||f.coverage)}</span></div><p>${escapeText(f.text)}</p>${excerpts}</section>`;
+    }).join('');
+    add('新闻要素 · '+facts.length+' 项','按原文定位证据，覆盖情况不代表最终裁决。',tag,'','<div class="factList">'+items+'</div>');
+  }
   const checks={traceable:'来源可追溯',event_match:'事件相关',independent:'独立性'};
   function addQuality(e,tag=''){
     const q=e.quality||e;
@@ -1677,17 +1761,26 @@ function presentTrace(){
   }
   const hasEvent=(agent,event)=>detail.events.some(e=>e.agent===agent&&e.event===event);
   const started=new Map();
-  let action='',reviewNumber=0,finalRound=false;
+  let action='',step=0,total=0,reviewNumber=0,finalRound=false;
   for(const e of detail.events){
-    if(e.agent==='planner' && e.event==='start')round=e.iteration||round+1;
-    if(e.agent==='actor' && e.event==='start')action=e.action;
+    if(e.agent==='planner' && e.event==='start'){round=e.iteration||round+1;step=total=0;}
+    if(e.agent==='planner' && e.event==='end')total=e.actions?.length||0;
+    if(e.agent==='actor' && e.event==='start'){
+      action=e.action;
+      step=e.step||step+1;
+      total=e.total_actions||total;
+    }
+    if(e.agent==='quality' && e.event==='end'){
+      for(const item of e.entries||[])if(item.entry_id)sourceUrls.set(item.entry_id,item.url);
+    }
     if(e.agent==='judge' && e.event==='start')finalRound=e.final;
     const time=e.ts?new Date(e.ts*1000).toLocaleTimeString('zh-CN',{hour12:false}):'';
     const stage=stageOf(e);
     const key=e.agent==='tool'?'tool':stage;
     if(e.event==='start')started.set(key,e.ts);
     const duration=started.has(key)&&['end','error'].includes(e.event)?e.ts-started.get(key):null;
-    const tag=(round?'第 '+round+' 轮 · ':'')+time+(duration!=null&&duration>=0?' · '+duration.toFixed(2)+' 秒':'');
+    const part=id==='actor'||id==='quality'?batchPosition({step,total}):'';
+    const tag=[round?'第 '+round+' 轮':'',part,time,duration!=null&&duration>=0?duration.toFixed(2)+' 秒':''].filter(Boolean).join(' · ');
     if(stage===id && e.event==='start'){
       if(id==='planner'){
         add('开始规划'+(e.limit?' · 最多 '+e.limit+' 轮':''),round>1?'根据上一轮反馈寻找新来源。':claim,tag);
@@ -1724,6 +1817,7 @@ function presentTrace(){
       for(const item of e.entries||[])addQuality(item,'第 '+round+' 轮');
     }
     if(id==='review'&&e.agent==='summarizer'&&e.iteration!=null&&e.event==='end'){
+      addIndex(e.fact_index?e:summary.rounds?.find(r=>r.iteration===round),tag);
       add('本轮证据归纳',e.summary||reviews[reviewNumber]||'本轮未保存归纳正文。',tag);
       reviewNumber++;
     }
@@ -1798,6 +1892,14 @@ function presentTrace(){
     }
     if(!hasEvent('quality','start'))for(const e of [...(summary.evidence||[]),...(summary.dropped_sources||[])])addQuality(e);
   }else if(id==='review'){
+    if(!indexedRounds.size){
+      for(const r of summary.rounds||[]){
+        round=r.iteration;
+        addIndex(r,'第 '+round+' 轮');
+      }
+      round=0;
+      if(!indexedRounds.size)addIndex(summary,'最终记录');
+    }
     reviews.slice(reviewNumber).forEach(s=>add('证据归纳',s));
   }else if(id==='judge'&&!hasEvent('judge','confirmed')){
     blocks('Overturned Intermediate Judgement').forEach(s=>add('已被修正的初判依据',s));
@@ -1870,6 +1972,7 @@ function presentTrace(){
 
 
 function clearActivity(failed=false){
+  resetBatch();
   document.querySelectorAll('.node.active').forEach(el=>{
     el.classList.toggle('failed',failed);
     el.querySelector('.act').textContent = failed?'执行中断':'未收到完成信号';
@@ -2129,6 +2232,7 @@ function handleEvent(ev,historyOnly=false){
     if(!state.replay)$('waitHint').textContent=$('activity').textContent='已接收样本，正在初始化核验工具。';
   }else if(agent === 'planner'){
     if(ev.event === 'start'){
+      resetBatch();
       state.round = ev.iteration || (state.round + 1);
       $('roundText').textContent = `第 ${state.round} 轮`;
       document.querySelectorAll('.node').forEach(el=>{
@@ -2141,21 +2245,36 @@ function handleEvent(ev,historyOnly=false){
     }
     if(ev.event === 'end'){
       setLoop(false);
-      markDone('planner',(ev.actions?.length||0)+' 个动作');
+      resetBatch(ev.actions?.length||0);
+      markDone('planner','共 '+(ev.actions?.length||0)+' 次检索');
       const acts = (ev.actions || []).map(a => TOOL_NAMES[String(a).split('(')[0]] || String(a).split('(')[0]);
       if(acts.length){ note('规划动作：' + acts.join('、')); }
     }
   } else if(agent === 'actor'){
-    if(ev.event === 'start'){ setNode('actor', true, '执行：' + (TOOL_NAMES[String(ev.action || '').split('(')[0]] || '检索')); }
-    if(ev.event === 'end'){ markDone('actor'); }
+    if(ev.event === 'start'){
+      startBatch(ev);
+      const name=TOOL_NAMES[String(ev.action||'').split('(')[0]]||'检索';
+      setNode('actor',true,name);
+      note(batchPosition()+' · '+name);
+    }
+    if(ev.event === 'end'){
+      state.batch.stage='idle';
+      $('batchLoop').classList.remove('on');
+      markDone('actor','已检索 '+state.batch.step+' 次');
+    }
   } else if(agent === 'quality'){
+    state.batch.stage='quality';
+    $('batchLoop').classList.remove('on');
     if(ev.event==='start'){
       // The backend performs quality checks before closing the actor's batch.
       // Leave the collected batch visible without showing two simultaneous searches.
       if($('node-actor').classList.contains('active'))markDone('actor','已取回来源');
       setNode('quality',true,'筛选 '+ev.total+' 条来源');
     }else if(ev.event==='end'){
+      state.batch.checked=true;
+      state.batch.stage='summary';
       const count='保留 '+ev.kept+'/'+ev.total+' 条';
+      note([batchPosition(),'质检',count].filter(Boolean).join(' · '));
       // Old records only have a completion event for quality checks.
       if(state.replay && !$('node-quality').classList.contains('active')){
         setNode('quality',true,count);
@@ -2164,6 +2283,7 @@ function handleEvent(ev,historyOnly=false){
     }
   } else if(agent === 'judge'){
     if(ev.event === 'start'){
+      resetBatch();
       state.finalRound = ev.final;
       $('toJudge').classList.add('on');
       setNode('judge', true, '判定中');
@@ -2185,6 +2305,7 @@ function handleEvent(ev,historyOnly=false){
   } else if(agent === 'summarizer'){
     const stage = ev.iteration != null ? 'review' : 'summarizer';
     if(ev.event === 'start'){
+      resetBatch();
       if(stage==='summarizer'){
         $('toJudge').classList.remove('on');
         const conflict = $('node-conflict');
@@ -2197,9 +2318,9 @@ function handleEvent(ev,historyOnly=false){
           conflict.querySelector('.act').textContent = '未执行';
         }
       }
-      setNode(stage, true, stage==='review' ? '归纳本轮证据' : '生成理由');
+      setNode(stage, true, stage==='review' ? '归纳累计证据' : '生成理由');
     }
-    if(ev.event === 'end'){ markDone(stage); }
+    if(ev.event === 'end'){ markDone(stage,ev.fact_index?.length?ev.fact_index.length+' 个要素':'完成'); }
   } else if(agent === 'conflict'){
     if(ev.event === 'start'){ setNode('conflict', true, '检查冲突'); }
     if(ev.event==='end')markDone('conflict',ev.conflicts?ev.conflicts+' 条冲突来源':ev.resolved?'冲突已消解':'未发现冲突');
@@ -2213,7 +2334,7 @@ function handleEvent(ev,historyOnly=false){
     const name = TOOL_NAMES[ev.action] || ev.action;
     const chip = chipFor(ev.action);
     if(chip){ chip.className = 'chip active'; }
-    setNode('actor', true, '调用：' + name);
+    setNode('actor', true, name);
   } else if(agent==='tool' && (ev.event==='summarize'||ev.event==='source')){
     setNode('actor',true,ev.event==='source'?'已读 '+ev.index+'/'+ev.total+' 条':'提取来源摘要');
   } else if(agent === 'tool' && ev.event === 'end' && ev.action){
