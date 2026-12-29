@@ -11,6 +11,7 @@ from markdown_pdf import MarkdownPdf, Section
 
 from factcheck.common import Action, Claim, Label, Evidence
 from factcheck.common.evidence import QUALITY_LABELS
+from factcheck.common.fact_index import index_section
 from factcheck.common.label import label_zh, run_status_zh
 from factcheck.common.medium import media_registry
 from factcheck.utils.sample_id import compute_sample_id
@@ -98,6 +99,8 @@ class Report:
         # Runtime state, reported separately from the fact verdict (规约 FC-16).
         self.run_status = "completed"
         self.rounds = []         # per-round decisions, including earlier conflicts
+        self.fact_index = []     # stable claim spans with links to individual sources
+        self.index_note = ""
         self.conflicts = []      # only conflicts still open at the latest decision
         self.conflict_check_error = None  # why the conflict check could not finish
         self.tool_failures = 0   # search calls that errored during this claim
@@ -162,6 +165,8 @@ class Report:
             "open_issues": self.get_open_issues(),
             "conflicts": self.conflicts,
             "rounds": self.rounds,
+            "fact_index": self.fact_index,
+            "index_note": self.index_note,
             "conflict_check_error": self.conflict_check_error,
             "tool_failures": self.tool_failures,
             "actions": [str(action) for action in self.get_all_actions()],
@@ -363,6 +368,9 @@ class Report:
                    f'## Claim\n{self.claim}')
         if self.record:
             doc_str += "\n\n" + "\n\n".join([str(block) for block in self.record])
+        doc_str += index_section(self.fact_index)
+        if self.index_note:
+            doc_str += "\n\n" + self.index_note
         if self.verdict:
             for decision in self.rounds:
                 if decision["resolved"]:
@@ -399,9 +407,11 @@ class Report:
                 verdicts = list(getattr(evidence.quality, "source_verdicts", []) or [])
                 by_entry = {verdict.entry_id: verdict for verdict in verdicts if verdict.entry_id}
                 for source in getattr(evidence.raw, "sources", None) or []:
-                    verdict = by_entry.get(getattr(source, "quality_entry_id", None))
+                    entry_id = getattr(source, "quality_entry_id", None)
+                    verdict = by_entry.get(entry_id)
                     status = verdict.status if verdict else "accepted"
-                    kept_lines.append(f"- [{QUALITY_LABELS.get(status, status)}] {source.url}")
+                    ident = f" {entry_id}" if entry_id else ""
+                    kept_lines.append(f"- [{QUALITY_LABELS.get(status, status)}]{ident} {source.url}")
                     if source.image_comparison:
                         kept_lines.append("  - " + comparison_note(source.image_comparison))
                 for verdict in verdicts:

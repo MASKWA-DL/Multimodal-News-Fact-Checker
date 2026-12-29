@@ -42,7 +42,8 @@ class DynamicSummary(Procedure):
                 doc.add_evidence(evidences)  # even if no evidence, add empty evidence block for the record
                 emit("summarizer", "start", iteration=n_iterations, batches=len(evidences))
                 synthesis = self._develop(doc)
-                emit("summarizer", "end", iteration=n_iterations, summary=synthesis)
+                emit("summarizer", "end", iteration=n_iterations, summary=synthesis,
+                     fact_index=doc.fact_index, index_note=doc.index_note)
             checker = self.conflict_checker
             had_conflict = bool(doc.conflicts)
             if checker is not None:
@@ -73,6 +74,7 @@ class DynamicSummary(Procedure):
                             resolved=had_conflict and not doc.conflicts,
                             stop_reason=stop, explanation=self.judge.get_latest_reasoning())
             doc.rounds.append({**decision, "conflicts": doc.conflicts,
+                               "fact_index": doc.fact_index, "index_note": doc.index_note,
                                "conflict_check_error": doc.conflict_check_error,
                                "comparable_sources": checker.comparable_sources if checker else 0})
             emit("judge", "end", final=final, **decision)

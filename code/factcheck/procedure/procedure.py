@@ -2,6 +2,7 @@ from abc import ABC
 from typing import Any
 
 from factcheck.common import Report, Label, Model
+from factcheck.common.fact_index import update_index
 from factcheck.common.misc import WebSource
 from factcheck.modules import Judge, Actor, Planner
 from factcheck.prompts.prompts import DevelopPrompt
@@ -42,8 +43,11 @@ class Procedure(ABC):
     def _develop(self, doc: Report):
         """Analyzes the currently available information and infers new insights."""
         prompt = DevelopPrompt(doc)
-        response, removed = clean_report_text(self.llm.generate(prompt), doc)
+        analysis = update_index(doc, self.llm.generate(prompt), prompt.catalog)
+        response, removed = clean_report_text(analysis, doc)
         if removed:
             response += "\n关于照片相同或原始出处的说法缺少可核对的来源，不能作为裁决依据。"
+        if not response:
+            response = doc.index_note or "本轮归纳见新闻要素与证据索引。"
         doc.add_reasoning("## Elaboration\n" + response)
         return response

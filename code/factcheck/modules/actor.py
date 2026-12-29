@@ -15,11 +15,11 @@ class Actor:
     def perform(self, actions: list[Action], doc: Report = None, summarize: bool = True) -> list[Evidence]:
         # TODO: Parallelize
         all_evidence = []
-        for action in actions:
+        for step, action in enumerate(actions, 1):
             assert isinstance(action, Action)
-            emit("actor", "start", action=str(action))
+            emit("actor", "start", action=str(action), step=step, total_actions=len(actions))
             all_evidence.append(self._perform_single(action, doc, summarize=summarize))
-            emit("actor", "end", action=str(action))
+            emit("actor", "end", action=str(action), step=step, total_actions=len(actions))
         return all_evidence
 
     def _perform_single(self, action: Action, doc: Report = None, summarize: bool = True) -> Evidence:

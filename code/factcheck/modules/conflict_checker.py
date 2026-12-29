@@ -19,8 +19,22 @@ def _compact(text, limit):
 def _comparison_context(entry):
     # Keep one numbered record per source. Its summary can contain the outcome
     # of an investigation missing from the raw page's first few sentences.
+    focus = f" | Check claim detail: {entry['focus']}" if entry.get("focus") else ""
     return (f"Candidate vs input: {entry['image_status']} | Title: {entry['title']} | "
-            f"Source summary: {entry['summary']} | Raw excerpt: {entry['text']}")
+            f"Source summary: {entry['summary']} | Raw excerpt: {entry['text']}{focus}")
+
+
+def _fact_focus(facts):
+    """Keep opposing accounts of the same detail together. The model checks them afresh."""
+    priority, passages = {}, {}
+    for fact in sorted(facts, key=lambda f: f["coverage"] != "disputed"):
+        for stance in ("support", "oppose"):
+            matching = [link for link in fact["links"] if link["stance"] == stance]
+            if matching and fact["coverage"] == "disputed":
+                priority.setdefault(matching[0]["source"], len(priority))
+            for link in matching:
+                passages.setdefault(link["source"], (fact["text"], link["quote"]))
+    return priority, passages
 
 
 class ConflictChecker:
@@ -85,6 +99,11 @@ class ConflictChecker:
         old_count = doc.rounds[-1]["comparable_sources"] if doc.rounds else 0
         self.comparable_sources = len(pool)
         prior_ids = {(c["entry_id"], c["url"]) for c in previous}
+        priority, passages = _fact_focus(doc.fact_index)
+        for entry in pool:
+            if entry["entry_id"] in passages:
+                focus, quote = passages[entry["entry_id"]]
+                entry.update(focus=focus, text=quote[:self.snippet_len])
         pinned = [e for e in pool[:old_count] if (e["entry_id"], e["url"]) in prior_ids]
         older = [e for e in pool[:old_count] if e not in pinned]
         fresh = pool[old_count:]
@@ -99,6 +118,12 @@ class ConflictChecker:
             entries = fresh[:limit - 1] + older[:1]
         else:
             entries = (pinned + fresh + older)[:limit]
+        if priority and len(pool) > limit:
+            # Rechecks must retain previous disputes AND at least one new source.
+            candidates = sorted(fresh + older, key=lambda e: priority.get(e["entry_id"], len(priority)))
+            if pinned and fresh and not any(e in fresh for e in candidates[:limit - len(pinned)]):
+                candidates.insert(0, candidates.pop(candidates.index(fresh[0])))
+            entries = (pinned + candidates)[:limit]
         if previous and (not fresh or len(pinned) != len(previous)):
             self.last_error = doc.conflict_check_error
             emit("conflict", "skip", iteration=iteration, sources=len(entries),
@@ -151,7 +176,8 @@ class ConflictChecker:
         if not previous and len(indices) == 2 and len(doc.claim.images) == 1:
             flagged = [entries[i - 1] for i in indices]
             if all(entry["summary"] for entry in flagged):
-                pair = ConflictPairPrompt(claim_text or str(doc.claim), *(e["summary"] for e in flagged))
+                records = [e["summary"] + ("\n" + e["text"] if e.get("focus") else "") for e in flagged]
+                pair = ConflictPairPrompt(claim_text or str(doc.claim), *records)
                 try:
                     review = self.llm.generate(pair, max_attempts=1)
                     review = pair.extract(review) if isinstance(review, str) else pair.validate(review)
