@@ -833,6 +833,20 @@ dialog::backdrop{background:#142b5540;backdrop-filter:blur(3px)}
 </dialog>
 <script>
 const qualityLabels = {accepted:'采纳',low_weight:'低权重参考',downgraded:'降级',excluded:'排除'};
+const originLabel={original:'原始材料',derived:'转述或转载',independent:'有独立取证',unknown:'独立性未知'};
+const groupBasis={link:'指向同一篇原文',quote:'同一段公告原文',credit:'原文署名或供稿信息吻合'};
+const claimLevel={completion:'事件已发生或完成',announcement:'声明或公告',general:'一般事实'};
+const scopeLabel={direct:'直接佐证',statement:'仅证实发布或表态',counter:'反证',background:'背景',unknown:'证明范围未知'};
+const toolStateLabel={disabled:'未启用',unused:'未调用',skipped:'跳过',empty:'无新结果',failed:'失败',success:'成功',filtered:'无可用来源',mixed:'多种结果',not_applicable:'不适用'};
+function toolRows(status){
+  return Object.values(status||{}).filter(s=>s.status!=='not_applicable').map(s=>
+    [s.name,toolStateLabel[s.status]||s.status,(s.attempts||[]).length+' 次',s.reason,s.impact].filter(Boolean).join(' · '));
+}
+function originText(a){
+  if(!a)return '';
+  const why=(a.links||[]).map(e=>'与 '+e.source+' 同组（'+(groupBasis[e.basis]||'同一出处')+'）');
+  return [a.group,originLabel[a.relation],scopeLabel[a.shows],a.grade&&'页面参考等级 '+a.grade,...why].filter(Boolean).join(' · ');
+}
 // Only evidence quality uses this legacy alias. Hosting events have their own states.
 function qualityStatus(status){
   return status==='pending'?'low_weight':status;
@@ -846,9 +860,9 @@ const AGENTS = [
   ['planner','任务规划器','拆解主张 · 调度检索','结合新闻主张、已有证据和上一轮的裁决反馈，针对缺口或争议规划新的检索动作。'],
   ['actor','证据检索','按计划检索','按计划检索网页、图片或反查原图。每次检索后先质检，再提取保留来源的摘要。如果本轮还有检索任务，就按计划继续检索。'],
   ['quality','证据质检','核对来源与查重','逐条检查网址、正文和重复内容。低权重来源只提供背景。本轮仍有检索动作时返回检索，全部完成后统一归纳。'],
-  ['review','证据归纳','按要素关联证据','提取主张中的主体、时间、地点、事件、原因、方式、数量和图文关联等要素。逐轮对照来源原文，标出支持、反对、背景和证据缺口。'],
+  ['review','证据归纳','按要素关联证据','按新闻要素对照原文，根据署名、原始链接和引文追溯转载关系，区分声明与实际进展。'],
   ['conflict','冲突检查','比对矛盾信息','每轮裁决前比对已采纳来源。优先复查争议双方和新增材料，未解决的冲突会交给裁决节点。'],
-  ['judge','事实判定','评估证据支持度','结合累计证据和本轮冲突检查结果裁决。若有冲突或证据不足，反馈待查事实和检索建议。无新动作或达到轮次上限时停止回查。'],
+  ['judge','事实判定','评估证据支持度','核对引用能否证明原主张。同源转载不重复作证，公告不能代替实际结果。证据不足或存在冲突时反馈补查方向。'],
   ['summarizer','报告生成','汇总结论与依据','整理最终结论、判定理由和证据来源，生成可查阅的核验报告。']
 ];
 const workflows={
@@ -1728,6 +1742,14 @@ function presentTrace(){
   const sourceUrls=new Map((summary.evidence||[]).map(s=>[s.quality?.entry_id,s.url]));
   function addIndex(record,tag){
     const facts=record?.fact_index;
+    const scope=record?.claim_scope;
+    if(scope?.predicate && claimLevel[scope.level])add('核对范围',scope.predicate+' · '+claimLevel[scope.level],tag);
+    if(record?.source_groups?.length){
+      const groups=record.source_groups.filter(g=>g.sources.length>1);
+      const lines=groups.map(g=>g.id+'　来源 '+g.sources.join('、'));
+      const note=groups.length?'已确认以下来源有共同出处。':'尚未确认哪些来源有共同出处。';
+      add('来源分组',note+'组号不同不保证独立。\n'+lines.join('\n'),tag);
+    }
     if(record?.index_note && record.index_note!==record.summary)add('索引提示',record.index_note,tag);
     if(!Array.isArray(facts)||!facts.length)return;
     indexedRounds.add(round);
@@ -1755,7 +1777,7 @@ function presentTrace(){
   }
   function showFeedback(feedback,tag){
     if(!feedback)return;
-    add(feedback.reason==='conflict'?'证据冲突':'证据缺口',feedback.gap,tag);
+    add(feedback.reason==='conflict'?'证据冲突':feedback.reason==='scope'?'证据未能覆盖原主张':'证据缺口',feedback.gap,tag);
     add('补查方向',feedback.next_search,tag);
     for(const url of feedback.sources||[])add('争议来源',url,tag,url);
   }
@@ -1884,6 +1906,8 @@ function presentTrace(){
     const plans=reasons.filter(s=>typeof s==='string' && s.trim() && !s.trimStart().startsWith('## '));
     [...blocks('Planning'),...plans].filter(s=>!detail.events.some(e=>e.explanation===s)).forEach(s=>add('报告中的规划说明',s));
   }else if(id==='actor'){
+    const ledger=summary.tool_status||detail.report?.meta?.tool_status||detail.events.find(e=>e.event==='overview')?.tool_status;
+    for(const row of toolRows(ledger))add('检索工具与证据贡献',row);
     if(!hasEvent('tool','source'))for(const s of summary.evidence||[])add(s.title||s.url||'检索来源',s.summary,actionName(s.action),s.url);
   }else if(id==='quality'){
     if(summary.evidence_quality?.counts){
@@ -2404,8 +2428,13 @@ function renderEvidence(result,completed){
       const action=String(s.action||'').split('(')[0];
       const reasons=qualityReasons(q).join('。');
       const info=[TOOL_NAMES[action]||action,s.date].filter(Boolean).map(escapeText).join(' · ');
+      const p=s.provenance,a=s.assessment;
+      const sourceInfo=a?'<div class="reason">'+escapeText([q.entry_id,p?.publisher?.organization,originText(a)].filter(Boolean).join(' · '))+
+        (p?.attribution?'<br>出处 · '+escapeText(p.attribution):'')+
+        (p?.participation?'<br>参与方原文 · '+escapeText(p.participation):'')+
+        (a.quote?'<br>依据 · '+escapeText(a.quote):'')+'</div>':'';
       return '<article class="source"><span class="tag '+status+'">'+qualityLabels[status]+'</span>'+
-        '<div><h4>'+link+'</h4><small>'+info+'</small>'+
+        '<div><h4>'+link+'</h4><small>'+info+'</small>'+sourceInfo+
         (s.summary?'<p>'+linkedText(s.summary)+'</p>':'')+
         (reasons?'<div class="reason">'+escapeText(reasons)+'</div>':'')+'</div></article>';
     }).join('');
@@ -2443,10 +2472,13 @@ function renderResult(id,data){
   if(completed)showKeptTotal(result);
   const verdictKey=Object.hasOwn(verdicts,verdict)?verdict:'';
   const body=$('resultBody');
+  const tools=toolRows(result.tool_status||meta.tool_status);
   body.innerHTML='<div class="verdict '+verdictKey+'">'+(completed?escapeText(zh)+' <small>'+escapeText(verdict)+'</small>':escapeText(label))+'</div>'+
     '<p class="resultClaim">'+escapeText(meta.claim_text||result.claim_text||'未记录新闻文本')+'</p>'+
     (completed?'<div class="resultSummary">'+(rounds?'<span>'+rounds+' 轮核验</span>':'')+'<span>保留 '+kept+' 条</span><span>排除 '+excluded+' 条</span><button id="viewSources">查看证据'+icon('arrow')+'</button></div>':'')+
     '<h3>'+(completed?'判定依据':'运行说明')+'</h3><p class="resultText">'+linkedText(completed?result.justification||'未保存判定理由':meta.diagnosis||meta.error||'未生成报告')+'</p>'+
+    (tools.length?'<h3>检索工具与证据贡献</h3><ul>'+tools.map(i=>'<li>'+escapeText(i)+'</li>').join('')+'</ul>':'')+
+    (result.source_groups?.length?'<p class="resultClaim">初筛采纳表示可供分析。同组材料只计一次，不同组不一定相互独立。A 为领域相关机构，B 为媒体，C 为一般来源，D 仅供参考，U 未收录。等级不决定真伪。</p>':'')+
     (result.open_issues?.length?'<h3>未解决的问题</h3><ul>'+result.open_issues.map(i=>'<li>'+linkedText(i)+'</li>').join('')+'</ul>':'')+
     '<div class="hw">'+links+'</div>';
   body.scrollTop=0;

@@ -1,0 +1,50 @@
+{
+  "inputs": {
+    "ror.zip": {
+      "url": "https://zenodo.org/api/records/25205091/files/v2.17-2026-12-14-ror-data.zip/content",
+      "sha256": "7811484f69ecc2db94d1ecf2f74a7a6e82d0103722295c36094cda9c996392e8"
+    },
+    "cn.html": {
+      "url": "https://www.gov.cn/home/2023-03/29/content_5748953.htm",
+      "sha256": "156239975e9ad3b319362ac8f73cd6de68f5b06fa70e03aa032f08719f637e36"
+    },
+    "cn2.html": {
+      "url": "https://www.gov.cn/home/2023-03/29/content_5748954.htm",
+      "sha256": "3a91fe5de7dbfff4966a23326faa4ff92abe76031c30ff5e4387c8d6420073a0"
+    },
+    "us.csv": {
+      "url": "https://raw.githubusercontent.com/cisagov/dotgov-data/main/current-federal.csv",
+      "sha256": "e6e4961fa1b8cf290e5362f99bfdb73132a4d3849e548465b671de8c380fe25c"
+    },
+    "media.json": {
+      "url": "https://query.wikidata.org/sparql",
+      "sha256": "eff8dd799bfeb796d7cdd07e8e6f151481e2340a1930c3c7f1016f99c9c4c5a6"
+    }
+  },
+  "publisher_table_sha256": "5519034527e6d6f82aab67d134607c29653c9e9f96fbee28e13144f03885bfaf",
+  "directory_sha256": "8d71a2db4e571bd2146568cb0cc7d23bb7350ca57681033b6ae68b72f5760e9c",
+  "count": 67022,
+  "categories": {
+    "agency": 470,
+    "aggregator": 27,
+    "archive": 2654,
+    "education": 25417,
+    "facility": 11076,
+    "government": 7568,
+    "healthcare": 10122,
+    "journal": 22,
+    "newsroom": 9415,
+    "official": 186,
+    "platform": 49,
+    "release": 16
+  },
+  "source_counts": {
+    "ROR": 55425,
+    "us.csv": 1300,
+    "manual": 759,
+    "Wikidata": 9445,
+    "cn.html": 61,
+    "cn2.html": 32
+  },
+  "ror_countries_and_territories": 227
+}

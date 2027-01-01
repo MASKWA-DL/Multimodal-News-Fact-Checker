@@ -47,6 +47,7 @@ def save_run_meta():
 save_run_meta()
 
 status = "running"
+fact_checker = None
 try:
     # Built inside the try block: an unreadable image fails here, and that failure
     # must still be recorded instead of ending the process silently.
@@ -100,6 +101,7 @@ except Exception as e:
     status = "failed"
     run_meta["error"] = f"{type(e).__name__}: {e}"
 finally:
+    run_meta["tool_status"] = getattr(fact_checker, "last_tool_status", {})
     run_meta["status"] = status
     run_meta["finished_at"] = datetime.now().isoformat(timespec="seconds")
     save_run_meta()
@@ -112,6 +114,7 @@ finally:
                 "run_id": run_meta["run_id"],
                 "run_status": status,
                 "run_status_zh": run_status_zh(status),
+                "tool_status": run_meta["tool_status"],
                 "error": run_meta["error"],
                 "started_at": run_meta["started_at"],
                 "finished_at": run_meta["finished_at"],

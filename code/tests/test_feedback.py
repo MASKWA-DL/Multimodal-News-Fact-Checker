@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from factcheck.common import Label
+from factcheck.common import Label, Image
 from factcheck.common.errors import VerificationError
 from factcheck.common.misc import WebSource
 from factcheck.fact_checker import FactChecker
@@ -25,7 +25,7 @@ SOURCE_TEXT = [
 
 
 class FeedbackTest(unittest.TestCase):
-    def verify(self, batches, decisions, checks=(), plans=None, limit=5, failed=False, window=8):
+    def verify(self, batches, decisions, checks=(), plans=None, limit=5, failed=False, window=8, photo=False):
         self.prompts = []
         answers = iter(decisions)
         comparisons = iter(checks)
@@ -37,9 +37,26 @@ class FeedbackTest(unittest.TestCase):
                 query = next(queries)
                 return {"actions": [WebSearch(f'"{query}"')] if query is not None else [], "reasoning": ""}
             if prompt.name == "JudgePrompt":
-                return prompt.extract(next(answers))
+                # A denial concerning a photo is checked a second time with
+                # an exact Target on the same prompt. It is not a new round.
+                if prompt.scope_claim:
+                    return prompt.extract("Target: 2023 snowfall\nFinding: the archive dates this photo to 2016.\n"
+                                          "Sources: 2:1\nLink: matched\nBasis: wrong_context\n"
+                                          "Final Verdict: miscaptioned")
+                response = next(answers)
+                if prompt.sources:
+                    label = response.split("Final Verdict:")[-1].strip()
+                    basis = {value.value: code for code, value in prompt.basis_labels.items()}[label]
+                    key = list(prompt.sources)[-1]
+                    link = "Link: matched\n" if photo else ""
+                    response = f"Finding: archival evidence.\nSources: {key}\n{link}Basis: {basis}\n" + response
+                    if "Final Verdict:" not in response:
+                        response += "\nFinal Verdict: " + label
+                return prompt.extract(response)
             if prompt.name == "ConflictPrompt":
                 return prompt.extract(next(comparisons))
+            if prompt.name == "ConflictPairPrompt":
+                return None  # inconclusive pair review must keep both conflicting accounts
             return {"SummarizeResultPrompt": "excerpt", "DevelopPrompt": "analysis",
                     "SummarizeDocPrompt": "summary"}[prompt.name]
 
@@ -53,8 +70,12 @@ class FeedbackTest(unittest.TestCase):
                 tool.failed_searches += 1
             else:
                 tool.successful_searches += 1
-            return SearchResult([WebSource(SOURCE_TEXT[i], f"https://example.org/{i}", str(i))
-                                 for i in next(batches)], failed=failed)
+            sources = [WebSource(SOURCE_TEXT[i], f"https://example.org/{i}", str(i)) for i in next(batches)]
+            if photo:
+                for source in sources:
+                    source.compared_input = claim[-1].reference
+                    source.image_comparison = {"status": "pixel_equal"}
+            return SearchResult(sources, failed=failed)
 
         tool._perform = retrieve
         checker = FactChecker(llm=model, tools=[tool], max_iterations=limit)
@@ -62,7 +83,10 @@ class FeedbackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "events.jsonl"
             with patch.dict(os.environ, FACTCHECK_EVENT_LOG=str(path)):
-                report, _ = checker.verify_claim(["This photo shows the 2023 snowfall."])
+                claim = ["This photo shows the 2023 snowfall."]
+                if photo:
+                    claim.append(Image(Path("in/example/sahara.webp")))
+                report, _ = checker.verify_claim(claim)
             self.events = [json.loads(line) for line in path.read_text("utf8").splitlines()]
         return report
 
@@ -86,12 +110,13 @@ class FeedbackTest(unittest.TestCase):
         evidence = next(e for block in report.record for e in getattr(block, "evidences", []))
         self.assertEqual(evidence.quality.status, "accepted")
         self.assertEqual([v.status for v in evidence.quality.source_verdicts],
-                         ["accepted", "low_weight", "excluded", "accepted"])
+                         ["accepted", "accepted", "excluded", "accepted"])
         evidence.quality.status = "excluded"  # Old mixed batches could carry this status.
         pool = ConflictChecker()._accepted_sources(report)
-        self.assertEqual([entry["entry_id"] for entry in pool], ["1:1", "1:4"])
+        # A changed date remains visible even when all other characters match.
+        self.assertEqual([entry["entry_id"] for entry in pool], ["1:1", "1:2", "1:4"])
         evidence.raw.sources[1].quality_entry_id = "unknown"
-        self.assertEqual(ConflictChecker()._accepted_sources(report), pool)
+        self.assertEqual(ConflictChecker()._accepted_sources(report), [pool[0], pool[2]])
 
     def test_all_dropped_batch_does_not_supply_evidence(self):
         report = self.verify([[3]], ["supported"], limit=1)
@@ -102,7 +127,7 @@ class FeedbackTest(unittest.TestCase):
 
     def test_recheck_resolves_before_second_judgement(self):
         report = self.verify([[0, 1], [2]], ["Final Verdict: supported", "Final Verdict: miscaptioned"],
-                             checks=["1, 2", "NONE"], window=2)
+                             checks=["1, 2", "NONE"], window=2, photo=True)
         self.assertEqual(report.verdict, Label.MISCAPTIONED)
         first, last = report.to_result()["rounds"]
         self.assertEqual(first["initial_verdict"], "SUPPORTED")
@@ -116,7 +141,9 @@ class FeedbackTest(unittest.TestCase):
         self.assertIn("第 1 轮裁决反馈", str(report))
         self.assertIn("原冲突已消解", str(report))
         order = [p.name for p in self.prompts if p.name in ("ConflictPrompt", "JudgePrompt")]
-        self.assertEqual(order, ["ConflictPrompt", "JudgePrompt"] * 2)
+        self.assertEqual(order, ["ConflictPrompt", "JudgePrompt"] * 2 + ["JudgePrompt"])
+        self.assertEqual(last["review"]["trigger"], "claim_scope")
+        self.assertEqual(last["grounding"]["target"], "2023 snowfall")
         self.assertIn(SOURCE_TEXT[1], next(p.text for p in self.prompts if p.name == "JudgePrompt"))
         self.assertIn("Disputed source: https://example.org/0",
                       [p.text for p in self.prompts if p.name == "PlanPrompt"][1])

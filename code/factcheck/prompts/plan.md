@@ -12,6 +12,11 @@ The available knowledge is insufficient to assess the Claim. Therefore, **propos
 
 [EXTRA_RULES]
 
+When a record only documents a statement, proposal or announcement, target a primary
+record of the actual outcome or a separately reporting counterparty. Avoid other copies
+of the same release. Keep the claimed event, date, amount and status distinct. A
+publisher's reputation is not a substitute for verifying the record itself.
+
 ## Valid Actions
 [VALID_ACTIONS]
 

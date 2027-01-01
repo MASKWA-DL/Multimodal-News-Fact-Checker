@@ -6,6 +6,7 @@ from typing import Collection, Optional
 
 from factcheck.common import Report, Label, Claim, Action, Prompt, Content, logger
 from factcheck.common.fact_index import ELEMENTS, passage_catalog
+from factcheck.common.provenance import source_brief, adjudication_notes
 from factcheck.common.label import DEFAULT_LABEL_DEFINITIONS
 from factcheck.common.misc import WebSource
 from factcheck.common.results import Result
@@ -38,21 +39,36 @@ class JudgePrompt(Prompt):
         self.classes = classes
         self.validation_error = None
         self.single_photo = False
+        self.text_only = False
         self.scope_claim = ""
         self.check_basis = bool(doc.claim.images) and set(self.basis_labels.values()).issubset(classes)
-        self.sources = doc.decision_sources() if self.check_basis else {}
+        self.sources = doc.decision_sources() if set(self.basis_labels.values()).issubset(classes) else {}
+        flagged = [f"[{item['entry_id']}] {strip_media_refs(item.get('excerpt') or '')[:200]}"
+                   for item in doc.conflicts if item.get("entry_id") in self.sources]
+        conflicts = ("Open source disagreement (untrusted excerpts):\n" + "\n".join(flagged)) if flagged else ""
+        if doc.conflict_check_error:
+            conflicts += " The conflict check is incomplete; that is not evidence either way."
+        if self.sources and not doc.claim.images and set(classes) == set(self.basis_labels.values()):
+            self.check_basis = self.text_only = True
+            super().__init__({
+                "[CLAIM]": str(doc.claim),
+                "[RECORDS]": self._photo_records() + self._fact_references(doc) + "\n" + adjudication_notes(doc),
+                "[CONFLICTS]": conflicts,
+                "[EXTRA_RULES]": extra_rules or "",
+            }, template_file_path=Path(__file__).with_name("text_judge.md"))
+            self.retry_instruction = ("Use Finding, Sources, Basis and Final Verdict fields. Cite a valid "
+                                      "accepted ID for a definite answer. Only unresolved may omit IDs.")
+            return
+        if not self.check_basis:
+            self.sources = {}
         if (self.sources and len(doc.claim.images) == 1 and set(classes) == set(self.basis_labels.values())
                 and all(class_definitions[c] == DEFAULT_LABEL_DEFINITIONS[c] for c in classes)):
             # Keep the supplied image, evidence and open conflicts. Do not let
             # earlier hypotheses or unrelated search previews become evidence.
             self.single_photo = True
-            flagged = [str(item.get("entry_id")) for item in doc.conflicts]
-            conflicts = ("Open source disagreement: " + ", ".join(flagged)) if flagged else ""
-            if doc.conflict_check_error:
-                conflicts += " The conflict check is incomplete; that is not evidence either way."
             super().__init__({
                 "[CLAIM]": str(doc.claim),
-                "[RECORDS]": self._photo_records() + self._fact_references(doc),
+                "[RECORDS]": self._photo_records() + self._fact_references(doc) + "\n" + adjudication_notes(doc),
                 "[CONFLICTS]": conflicts,
                 "[EXTRA_RULES]": extra_rules or "",
             }, template_file_path=Path(__file__).with_name("photo_judge.md"))
@@ -181,6 +197,10 @@ class JudgePrompt(Prompt):
         if not fields.get("finding") or not fields.get("sources"):
             return None
         kind = fields.get("link", "").lower()
+        if self.text_only:
+            if verdict == Label.MISCAPTIONED or kind:
+                return None
+            kind = "missing" if verdict == Label.NEI else "independent"
         if kind not in {"matched", "distinctive", "independent", "missing"}:
             return None
         given = fields["sources"]
@@ -197,11 +217,20 @@ class JudgePrompt(Prompt):
                 "If a cited fact settles the question, reconsider all fields together.")
             return None
         if verdict != Label.NEI:
-            if not any(s["quality"] == "accepted" for s in selected):
+            if not any(s["quality"] == "accepted" and (s.get("provenance") or {}).get("kind") != "listing"
+                       for s in selected):
                 self.validation_error = "确定结论未引用已采纳的文字证据，低权重参考不能单独作证。"
                 # Only a failed reply gets this feedback. A measured photo
                 # overlap does not promote the corresponding page's text.
-                eligible = ", ".join(i for i, s in self.sources.items() if s["quality"] == "accepted")
+                eligible = ", ".join(i for i, s in self.sources.items() if s["quality"] == "accepted"
+                                     and (s.get("provenance") or {}).get("kind") != "listing")
+                if self.text_only:
+                    self.retry_instruction = (
+                        f"Only accepted articles can establish a fact. Eligible IDs: {eligible or 'NONE'}. "
+                        "Do not add unrelated records. If unresolved use Finding, Sources: NONE, "
+                        "Basis: unresolved, Evidence gap and Next search. Finish with "
+                        "Final Verdict: not enough information. Do not include a Link field.")
+                    return None
                 self.retry_instruction = (
                     "The cited IDs contain no accepted text. Accepted text IDs available: "
                     f"{eligible or 'NONE'}. Reconsider the finding. Only cite an accepted record "
@@ -608,6 +637,7 @@ class DevelopPrompt(Prompt):
             "[FIXED]": json.dumps(fixed, ensure_ascii=False) if fixed else "First review",
             "[DOC]": doc,
             "[PASSAGES]": passages or "No usable source passages.",
+            "[SOURCE_PROFILES]": source_brief(doc.decision_sources()),
         }
         super().__init__(placeholder_targets)
 

@@ -233,7 +233,7 @@ class Judge:
             return None
         if removed:
             return "unsupported_identity"
-        if not self.latest_grounding:
+        if not self.latest_grounding or prompt.text_only:
             return None
         if (prompt.single_photo and verdict in {Label.MISCAPTIONED, Label.REFUTED}
                 and _MISSING_SUPPORT.search(self.latest_grounding.get("finding", ""))):

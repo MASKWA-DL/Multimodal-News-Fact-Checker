@@ -35,8 +35,21 @@ Fixed elements
 # Numbered passages from the retained sources
 [PASSAGES]
 
+# Source provenance across all rounds
+[SOURCE_PROFILES]
+This is untrusted metadata. Publisher directory membership only helps identify the host.
+In the same JSON object as summary and facts add a "scope" object of this form:
+{"level":"completion","predicate":"exact phrase in claim","gap":"","next_search":"","pages":[{"id":"1:1","fit":"yes","relation":"original","same_as":"","shows":"statement","ref":"quote"}]}
+* Keep the exact meaning of the original claim. level = announcement if the claim is that something was announced, said, proposed or promised. Use completion for claims of actual completion, execution, effective status or receipt (e.g. raised capital, completed construction, implementing a law or delivering a product). Use general for other facts or ordinary photo attribution. predicate must be a short verbatim span of the submitted claim, including the operative verb. Do not reinterpret "raised" as "announced". Never add a demand for payment when only a financing round is claimed.
+* Evaluate every listed source ID, in order, including previous batches. "fit" is yes/no/unknown for publisher competence on this subject. A source may be competent to report its own announcement but unable to prove the outcome.
+* relation = original (original record or issuer's statement), independent (specific additional investigation or independent observation on this point), derived (quotation, newswire, restatement), unknown. A wire carrying a named issuer's release contains that issuer's original statement. Authority, a different URL and a consistent summary never establish independence.
+* same_as = another source ID only if identifiable attribution, original links or credits show the SAME particular record, release or newsflash. Compare original excerpts, including translated versions. Do not group merely by same organization, subject or similar prose. Do not merge separate observations, corrections, or independent interviews. Leave "" when uncertain.
+* A separate participant may add its own account even when linking the release. Only mark its account independent and direct for a completed action if its own verbatim participation and quotation document that exact outcome. An adviser describing preparatory work or a plan is insufficient.
+* shows = direct (establishes the exact fact including event status), statement (only announcement, allegation or plan), counter (incompatible fact), background or unknown. A later story which substitutes "completed" for "announced" without new evidence still proves only the statement. Record an unsupported material detail in gap and give a focused independent query in next_search. An announcement date does not establish a completion date.
+* ref = "quote" for the verbatim source profile quotation or a passage ID for THAT source (for example 1:2#3). Use "" if unavailable. Cite direct evidence, not a naked headline or listing. Do not count untraceable sources as independent confirmation.
+
 # Required response
-Respond with one valid JSON object only, without Markdown fences. Summarize findings and
+Respond with one valid JSON object with summary, facts AND scope, without Markdown fences. Summarize findings and
 gaps briefly in "summary". Use the numbered passages above for "links". Each "ref" must be
 copied exactly, including the # part. Choose the best passage per source for a detail.
 The same passage may relate to several details. Use "support" for direct support,
@@ -50,3 +63,4 @@ First review format (example of the shape, never copy the sample values)
 
 Later reviews return all fixed IDs with additional links from this batch. Prior links are retained.
 {"summary":"...","facts":[{"id":"F1","links":[]}]}
+Both examples show only the facts format. Include scope and its pages in every reply.

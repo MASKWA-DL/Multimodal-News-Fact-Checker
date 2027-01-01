@@ -141,10 +141,10 @@ class Logger:
 
     def _remove_all_file_handlers(self):
         """Removes all existing file handlers from all logger objects."""
-        for l in [self.logger, self.model_comm_logger]:
-            for handler in l.handlers:
+        for channel in [self.logger, self.model_comm_logger]:
+            for handler in list(channel.handlers):
                 if isinstance(handler, RotatingFileHandler):
-                    self.logger.removeHandler(handler)
+                    channel.removeHandler(handler)
                     handler.close()  # Release the file
 
     @property

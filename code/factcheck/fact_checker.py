@@ -13,6 +13,7 @@ import numpy as np
 from factcheck.common import logger, Claim, Content, Report, Label, Medium, Action
 from factcheck.common.errors import InputError, VerificationError
 from factcheck.common.events import emit
+from factcheck.common import tool_status
 from factcheck.common.label import DEFAULT_LABEL_DEFINITIONS, label_zh
 from factcheck.common.modeling import make_model
 from factcheck.modules.actor import Actor
@@ -75,6 +76,7 @@ class FactChecker:
                 classes = list(class_definitions.keys())
 
         self.extra_prepare_rules = extra_prepare_rules
+        self.last_tool_status = {}
         self.max_iterations = max_iterations
         self.max_result_len = max_result_len
         self.restrict_results_to_claim_date = restrict_results_to_claim_date
@@ -158,6 +160,7 @@ class FactChecker:
             "sample_ids": [],
             "verdicts": [],
             "claims": [],
+            "claim_tools": [],
         }
 
         def save_run_meta():
@@ -182,7 +185,10 @@ class FactChecker:
 
             # Verify each single extracted claim
             for index, claim in enumerate(claims, start=1):  # TODO: parallelize
-                doc, meta = self.verify_claim(claim)
+                try:
+                    doc, meta = self.verify_claim(claim)
+                finally:
+                    run_meta["claim_tools"].append(self.last_tool_status)
                 docs.append(doc)
                 metas.append(meta)
 
@@ -251,6 +257,7 @@ class FactChecker:
         """Takes an (atomic, decontextualized, check-worthy) claim and fact-checks it.
         This is the core of the fact-checking implementation. Here, the fact-checking
         document is constructed incrementally."""
+        self.last_tool_status = {}
         if isinstance(claim, list):
             claim = Claim(claim)
         self._validate_claim(claim)
@@ -271,9 +278,14 @@ class FactChecker:
 
         start = time.time()
         doc = Report(claim)
+        doc.tool_status = tool_status.capabilities(self.planner.valid_actions, bool(claim.images))
+        self.last_tool_status = doc.tool_status
 
         # Depending on the specified procedure variant, perform the fact-check
-        label, meta = self.procedure.apply_to(doc)
+        try:
+            label, meta = self.procedure.apply_to(doc)
+        finally:
+            tool_status.finish(doc)
 
         judge_reasoning = self.judge.get_latest_reasoning()
 
@@ -290,6 +302,8 @@ class FactChecker:
         # support/refutation can be justified, whatever the judge concluded.
         original_label = Label[doc.rounds[-1]["initial_verdict"]] if doc.rounds else label
         overriding_reason = None
+        if doc.rounds and (doc.rounds[-1].get("feedback") or {}).get("reason") == "scope":
+            overriding_reason = doc.rounds[-1]["feedback"]["gap"]
         if (self.evidence_checker is not None
                 and original_label in (Label.SUPPORTED, Label.REFUTED, Label.MISCAPTIONED)
                 and not doc.has_accepted_evidence()):

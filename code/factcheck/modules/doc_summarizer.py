@@ -17,12 +17,15 @@ class DocSummarizer:
 
     def summarize(self, doc: Report) -> str:
         emit("summarizer", "start", detail="生成总结")
-        summarize_doc_prompt = SummarizeDocPrompt(doc)
-        summary, removed = clean_report_text(self.llm.generate(summarize_doc_prompt), doc)
+        final = doc.rounds[-1] if doc.rounds else {}
+        # A rejected answer must not be restated as a fact in the final paragraph.
+        # For this case we already have the checked gap and the exact citations.
+        summary, removed = "", False
+        if (final.get("feedback") or {}).get("reason") != "scope":
+            summary, removed = clean_report_text(self.llm.generate(SummarizeDocPrompt(doc)), doc)
         source_map = doc.decision_sources()
         allowed = {source["url"] for source in source_map.values()}
         cites = set(re.findall(r"\]\((https?://[^)\s]+)\)", summary))
-        final = doc.rounds[-1] if doc.rounds else {}
         decision = final.get("grounding") or {}
         ids = decision.get("sources", [])
         accepted = {source_map[k]["url"] for k in ids

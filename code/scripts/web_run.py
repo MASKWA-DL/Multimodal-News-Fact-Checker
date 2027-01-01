@@ -55,6 +55,7 @@ def main() -> int:
     emit("system", "start", run_id=output_dir.name, claim=args.claim)
 
     status = "running"
+    fact_checker = None
     try:
         claim = ["The image", Image(args.image), args.claim]
         fact_checker = FactChecker(llm=args.model)
@@ -104,6 +105,7 @@ def main() -> int:
         status = "failed"
         run_meta["error"] = f"{type(e).__name__}: {e}"
     finally:
+        run_meta["tool_status"] = getattr(fact_checker, "last_tool_status", {})
         run_meta["status"] = status
         run_meta["finished_at"] = datetime.now().isoformat(timespec="seconds")
         if status != "completed":
@@ -113,6 +115,7 @@ def main() -> int:
                     "run_id": run_meta["run_id"],
                     "run_status": status,
                     "run_status_zh": run_status_zh(status),
+                    "tool_status": run_meta["tool_status"],
                     "error": run_meta["error"],
                     "started_at": run_meta["started_at"],
                     "finished_at": run_meta["finished_at"],

@@ -6,7 +6,6 @@ later analysis and judgement compare source accounts with the claim.
 import hashlib
 import re
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
 from urllib.parse import urlparse
 
 from factcheck.common import EvidenceQuality, logger
@@ -14,8 +13,6 @@ from factcheck.common.events import emit
 from factcheck.utils.parsing import strip_media_refs
 
 MIN_CONTENT_LENGTH = 40
-DUPLICATE_SIMILARITY = 0.85  # above this, a source is flagged for review (never deleted)
-COMPARE_PREFIX = 600
 
 WHITESPACE = re.compile(r"\s+")
 _MARKDOWN_LINK = re.compile(r"!?\[[^\[\]\r\n]{0,650}\]\([^\r\n)]{1,2300}\)")
@@ -51,12 +48,7 @@ class SourceVerdict:
 
 
 def _fingerprint(text: str) -> str:
-    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
-
-
-def _numbers(text: str) -> set[str]:
-    """Numbers and years mentioned in the text."""
-    return set(re.findall(r"\d+(?:[.,]\d+)?", text or ""))
+    return hashlib.sha256(_normalize(strip_media_refs(text or "")).encode("utf-8")).hexdigest()
 
 
 def _normalize(text: str) -> str:
@@ -85,9 +77,7 @@ class EvidenceChecker:
         self.reset()
 
     def reset(self):
-        self._adopted: set[tuple[str, str]] = set()          # (url, content fingerprint)
-        self._adopted_texts: dict[tuple[str, str], str] = {}
-        self._adopted_normalized: set[str] = set()           # for exact-match dedupe
+        self._adopted: dict[str, str] = {}  # normalized body digest -> original entry
         self._batch_no = 0
         self.stats = {"accepted": 0, "low_weight": 0, "downgraded": 0, "excluded": 0,
                       "duplicates": 0, "irrelevant": 0, "batches": 0}
@@ -104,41 +94,6 @@ class EvidenceChecker:
         if len(strip_media_refs(getattr(source, "text", "") or "")) < MIN_CONTENT_LENGTH:
             return f"正文过短（少于 {MIN_CONTENT_LENGTH} 字符），无法作为证据正文"
         return None
-
-    @staticmethod
-    def _similarity(left: str, right: str) -> float:
-        return SequenceMatcher(None, (left or "")[:COMPARE_PREFIX], (right or "")[:COMPARE_PREFIX]).ratio()
-
-    def _relation_to_adopted(self, source) -> str:
-        """'same' (a confirmed reprint), 'related_but_different' (needs review) or 'new'.
-
-        Only identical text counts as a duplicate. Merely similar wording is a hint, not a
-        proof: two reports that read alike may still reach opposite conclusions.
-
-        Exact matches are looked up across *all* adopted texts before any similarity is
-        considered, so the verdict does not depend on which resembling source happened to
-        be stored first."""
-        url = (getattr(source, "url", "") or "").strip()
-        text = getattr(source, "text", "") or ""
-        normalized = _normalize(strip_media_refs(text))
-
-        if (url, _fingerprint(text)) in self._adopted:
-            return "same"
-        if normalized in self._adopted_normalized:
-            return "same"
-
-        for adopted_text in self._adopted_texts.values():
-            if self._similarity(text, adopted_text) >= DUPLICATE_SIMILARITY:
-                return "related_but_different"
-        return "new"
-
-    def _remember(self, source):
-        url = (getattr(source, "url", "") or "").strip()
-        text = getattr(source, "text", "") or ""
-        fingerprint = _fingerprint(text)
-        self._adopted.add((url, fingerprint))
-        self._adopted_texts[(url, fingerprint)] = text
-        self._adopted_normalized.add(_normalize(strip_media_refs(text)))
 
     def check_result(self, result, doc=None) -> EvidenceQuality:
         """Filters ``result.sources`` in place and returns the verdict summary."""
@@ -178,17 +133,15 @@ class EvidenceChecker:
                 continue
             verdict.checks["traceable"] = True
             # Compare only with previously retained content, including this batch.
-            relation = self._relation_to_adopted(source)
-            if relation == "same":
+            digest = _fingerprint(source.text)
+            if digest in self._adopted:
                 self.stats["duplicates"] += 1
                 verdict.status = STATUS_DOWNGRADED
                 verdict.checks["independent"] = False
-                verdict.reasons.append("与已保留来源的正文重复")
+                verdict.reasons.append(f"与已保留来源 {self._adopted[digest]} 的正文重复")
                 continue
-            if relation == "related_but_different":
-                verdict.status = STATUS_LOW_WEIGHT
-                verdict.checks["independent"] = None
-                verdict.reasons.append("与已保留来源文字高度相似，可能是转载，仅供参考")
+            # A different body might share an origin or contain a correction.
+            verdict.checks["independent"] = None
             if verdict.title and _normalize(strip_media_refs(source.text)) == _normalize(verdict.title):
                 verdict.status = STATUS_LOW_WEIGHT
                 verdict.reasons.append("仅有标题，缺少正文，仅供参考")
@@ -202,7 +155,7 @@ class EvidenceChecker:
                 source.quality_low_weight = verdict.status == STATUS_LOW_WEIGHT
             except AttributeError:
                 pass
-            self._remember(source)  # so later copies in this run are recognised
+            self._adopted[digest] = verdict.entry_id
 
         result.sources = [source for source, _ in kept]
 

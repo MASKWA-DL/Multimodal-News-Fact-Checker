@@ -176,8 +176,12 @@ class SourceFilterTest(unittest.TestCase):
             return {
                 "PlanPrompt": {"actions": [WebSearch('"snow"')], "reasoning": ""},
                 "SummarizeResultPrompt": "Snow fell near the town.",
-                "DevelopPrompt": "The article reports snow.",
-                "JudgePrompt": {"verdict": Label.SUPPORTED, "response": "Supported by the news report."},
+                "DevelopPrompt": {"summary": "The article reports snow.", "scope": {
+                    "level": "general", "predicate": "Snow fell", "pages": [
+                        {"id": "1:1", "relation": "original", "shows": "direct", "ref": "1:1#1"}]}},
+                "JudgePrompt": {"verdict": Label.SUPPORTED, "response": "Supported by the news report.",
+                                "grounding": {"sources": ["1:1"], "finding": "The article reports snow.",
+                                              "link": "independent"}},
                 "SummarizeDocPrompt": "Snow fell near the town.",
             }[prompt.name]
 

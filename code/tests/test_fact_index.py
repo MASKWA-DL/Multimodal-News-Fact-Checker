@@ -154,7 +154,8 @@ class FactIndexTests(unittest.TestCase):
                 return json.dumps({"summary": "两地说法不同。", "facts": [
                     {"id": "F1", "links": [link("3:1#1", "oppose")]}, {"id": "F2", "links": []}]})
             if prompt.name == "JudgePrompt":
-                return prompt.extract("Final Verdict: not enough information")
+                return prompt.extract("Finding: Date unknown.\nSources: NONE\nBasis: unresolved\n"
+                                      "Evidence gap: date\nNext search: archive\nFinal Verdict: not enough information")
             return {"SummarizeResultPrompt": "照片地点", "ConflictPrompt": "1, 2",
                     "SummarizeDocPrompt": "无法核实。"}[prompt.name]
 

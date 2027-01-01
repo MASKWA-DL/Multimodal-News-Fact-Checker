@@ -3,6 +3,7 @@ from typing import Optional
 
 from factcheck.common import Action, Report, Evidence
 from factcheck.common.events import emit
+from factcheck.common.tool_status import record
 from factcheck.tools import Tool, Searcher
 
 
@@ -19,6 +20,7 @@ class Actor:
             assert isinstance(action, Action)
             emit("actor", "start", action=str(action), step=step, total_actions=len(actions))
             all_evidence.append(self._perform_single(action, doc, summarize=summarize))
+            record(doc, action.name, all_evidence[-1])
             emit("actor", "end", action=str(action), step=step, total_actions=len(actions))
         return all_evidence
 

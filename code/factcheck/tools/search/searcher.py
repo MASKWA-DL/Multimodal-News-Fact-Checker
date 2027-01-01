@@ -9,6 +9,8 @@ from config.globals import api_keys
 from factcheck.common import MultimediaSnippet, logger
 from factcheck.common.events import emit
 from factcheck.common.errors import ModelServiceError
+from factcheck.common.provenance import read_profile
+from factcheck.common.tool_status import attempt
 from factcheck.prompts.prompts import SummarizeResultPrompt
 from factcheck.tools.search.duckduckgo import DuckDuckGo
 from factcheck.tools.search.google_vision_api import GoogleVisionAPI
@@ -39,7 +41,6 @@ class Searcher(Tool):
     a list of specified search engines. The list defines the precedence of the search
     engines meaning that if search_engine[0] did not yield any results, search_engine[1]
     will be tried next."""
-    # TODO: Rank or annotate the websites according to their credibility, like MUSE
     name = "searcher"
     summarize = True
     search_apis: dict[str, SearchAPI]
@@ -135,6 +136,7 @@ class Searcher(Tool):
         """Searches for evidence using the search APIs according to their precedence."""
 
         last_result = None
+        attempts = []
         for search_engine in list(self.search_apis.values()):
             is_reverse_engine = isinstance(search_engine, (GoogleVisionAPI, SerperLensAPI))
             try:
@@ -154,6 +156,8 @@ class Searcher(Tool):
                 self.stats[search_engine.name] = self.stats.get(search_engine.name, 0) + 1
                 logger.warning(f"Search engine '{type(search_engine).__name__}' failed: {e}")
                 last_result = SearchResult(sources=[], failed=True)
+                attempts.append(attempt(last_result, search_engine.name))
+                last_result.attempts = attempts
                 continue
 
             self.total_searches += 1
@@ -190,6 +194,8 @@ class Searcher(Tool):
             # Modify the raw web source text to avoid jinja errors when used in prompt
             limit = self.reverse_limit if is_reverse_engine else self.limit_per_search
             search_result.sources = self._postprocess_results(search_result.sources)[:limit]
+            attempts.append(attempt(search_result, search_engine.name))
+            search_result.attempts = attempts
 
             # If there is at least one new web source in the result, we were successful
             if len(search_result.sources) > 0:
@@ -255,7 +261,9 @@ class Searcher(Tool):
         def score(i):
             text = blocks[i].lower()
             return (sum(word in text for word in words)
-                    + 2 * bool(re.search(r"\b(?:correction|clarification|caption|photograph|photographer)\b", text)))
+                    + 2 * bool(re.search(r"\b(?:correction|clarification|caption|photograph|photographer|"
+                                         r"provided by|press release|according to|reported by)\b|"
+                                         r"稿件来源|来源[：:]|据.{1,25}报道|记者采访|转载自", text)))
         ranked = sorted(range(1, len(blocks)), key=score, reverse=True)
         selected = {0, *ranked[:max(1, budget // 750 - 1)]}
         return "".join(("\n[…]\n" if i and i-1 not in selected else "") + blocks[i]
@@ -330,7 +338,7 @@ class Searcher(Tool):
 
         # Only the downloader can supply an image. The model sees one source
         # and cannot introduce IDs belonging to the claim or another source.
-        summary, _ = clean_prose(summary)
+        summary, _ = clean_prose(read_profile(web_source, summary))
         if (not summary or summary.upper() == "NONE") and (web_source.image_comparison or {}).get(
                 "status") in {"aligned", "pixel_equal"}:
             summary = "无可用文字摘要，仅记录候选图的比对结果。"

@@ -2,6 +2,7 @@ from typing import Any
 
 from factcheck.common import Report, Label
 from factcheck.common.events import emit
+from factcheck.common.provenance import support_gap
 from factcheck.procedure.procedure import Procedure
 
 
@@ -43,7 +44,8 @@ class DynamicSummary(Procedure):
                 emit("summarizer", "start", iteration=n_iterations, batches=len(evidences))
                 synthesis = self._develop(doc)
                 emit("summarizer", "end", iteration=n_iterations, summary=synthesis,
-                     fact_index=doc.fact_index, index_note=doc.index_note)
+                     fact_index=doc.fact_index, index_note=doc.index_note, source_groups=doc.source_groups,
+                     source_assessments=doc.source_assessments, claim_scope=doc.claim_scope)
             checker = self.conflict_checker
             had_conflict = bool(doc.conflicts)
             if checker is not None:
@@ -54,14 +56,20 @@ class DynamicSummary(Procedure):
             emit("judge", "start", iteration=n_iterations, final=final, conflicts=len(doc.conflicts))
             initial = self.judge.judge(doc, is_final=final)
             reason = None
+            gap = support_gap(doc, self.judge.latest_grounding) if initial == Label.SUPPORTED else None
             if doc.conflicts:
                 reason = "conflict"
             elif checker is not None and not doc.has_accepted_evidence():
                 reason = "no_evidence"
+            elif gap:
+                reason = "scope"
             elif initial == Label.NEI:
                 reason = "insufficient"
             label = Label.NEI if reason else initial
             feedback = self._feedback(doc, reason) if reason else None
+            if reason == "scope":
+                feedback.update(gap=gap, next_search=doc.claim_scope.get("next_search") or
+                                "查找直接记录实际结果的原始文件或另一当事方确认，避开已有公告和转载")
             repeat = label == Label.NEI and not final
             stop = None
             if not repeat:
@@ -75,6 +83,8 @@ class DynamicSummary(Procedure):
                             stop_reason=stop, explanation=self.judge.get_latest_reasoning())
             doc.rounds.append({**decision, "conflicts": doc.conflicts,
                                "fact_index": doc.fact_index, "index_note": doc.index_note,
+                               "source_groups": doc.source_groups, "source_assessments": doc.source_assessments,
+                               "claim_scope": doc.claim_scope,
                                "conflict_check_error": doc.conflict_check_error,
                                "comparable_sources": checker.comparable_sources if checker else 0})
             emit("judge", "end", final=final, **decision)

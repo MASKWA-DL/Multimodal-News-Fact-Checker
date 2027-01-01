@@ -12,6 +12,9 @@ from markdown_pdf import MarkdownPdf, Section
 from factcheck.common import Action, Claim, Label, Evidence
 from factcheck.common.evidence import QUALITY_LABELS
 from factcheck.common.fact_index import index_section
+from factcheck.common.authority import identify, CATEGORIES
+from factcheck.common.provenance import KINDS, RELATIONS, SHOWS, LEVELS, LINKS
+from factcheck.common.tool_status import describe
 from factcheck.common.label import label_zh, run_status_zh
 from factcheck.common.medium import media_registry
 from factcheck.utils.sample_id import compute_sample_id
@@ -100,6 +103,10 @@ class Report:
         self.run_status = "completed"
         self.rounds = []         # per-round decisions, including earlier conflicts
         self.fact_index = []     # stable claim spans with links to individual sources
+        self.source_groups = []
+        self.source_assessments = {}
+        self.claim_scope = {}
+        self.tool_status = {}
         self.index_note = ""
         self.conflicts = []      # only conflicts still open at the latest decision
         self.conflict_check_error = None  # why the conflict check could not finish
@@ -144,6 +151,8 @@ class Report:
                         "image_comparison": source.image_comparison,
                         "action": item.action.name,
                         "quality": verdict.to_dict() if verdict is not None else None,
+                        "provenance": getattr(source, "provenance", None),
+                        "assessment": self.source_assessments.get(verdict.entry_id) if verdict else None,
                     })
 
                 for verdict in verdicts:
@@ -169,6 +178,10 @@ class Report:
             "index_note": self.index_note,
             "conflict_check_error": self.conflict_check_error,
             "tool_failures": self.tool_failures,
+            "tool_status": self.tool_status,
+            "source_groups": self.source_groups,
+            "source_assessments": self.source_assessments,
+            "claim_scope": self.claim_scope,
             "actions": [str(action) for action in self.get_all_actions()],
             "evidence": evidence,
             "dropped_sources": dropped,
@@ -257,6 +270,9 @@ class Report:
                     nearby = adjacent_photo_text(source.text, comparison) if grade == "accepted" else ""
                     sources[key] = dict(url=source.url, title=source.title, quality=grade,
                                         action=evidence.action.name, summary=source.summary.text,
+                                        provenance=getattr(source, "provenance", None) or dict(
+                                            publisher=identify(source.url), kind="unknown", basis="unknown",
+                                            quote="", attribution="", origin="", origin_url=""),
                                         adjacent_text=nearby,
                                         image=comparison.get("status", "not_checked"),
                                         figure_caption=comparison.get("figure_caption", ""))
@@ -323,7 +339,7 @@ class Report:
         report_str = _re.sub(r"<(?:image|video|audio):[^>\s]+>", _drop_unresolved, report_str)
 
         # Save the Markdown file
-        with open(directory / "report.md", "w") as f:
+        with open(directory / "report.md", "w", encoding="utf-8") as f:
             f.write(report_str)
 
         # Save a rendered PDF
@@ -391,11 +407,42 @@ class Report:
             doc_str += f"\n\n### Verdict: {self.verdict.name}（{label_zh(self.verdict)}）"
         if self.justification:
             doc_str += f"\n\n### Justification\n{self.justification}"
+        if self.verdict and self.tool_status:
+            doc_str += "\n\n## 检索工具与证据贡献\n" + "\n".join(
+                "- " + describe(item) for item in self.tool_status.values())
+        if self.verdict and self.source_groups:
+            doc_str += self.get_origins_section()
         doc_str += self.get_sources_section()
         doc_str += self.get_issues_section()
         # Media references stay intact here: this string is also used to build prompts,
         # and removing them would hide the input image from the model.
         return doc_str
+
+    def get_origins_section(self):
+        sources = self.decision_sources()
+        lines = ["\n\n## 来源与证明范围"]
+        scope = self.claim_scope
+        if scope.get("level") in LEVELS:
+            predicate = _re.sub(r"[\[\]<>*_]", " ", scope["predicate"])
+            lines.append(f"本次核对「{predicate}」，要确认的是{LEVELS[scope['level']]}。\n")
+        lines.append("同组材料按同一条消息看待，组号不同不保证独立。"
+                     "A 为领域相关机构，B 为媒体，C 为一般来源，D 仅供参考，U 未收录。"
+                     "初筛采纳仅表示可供分析，页面等级不决定真伪。")
+        for group in self.source_groups:
+            lines.append(f"\n**{group['id']}**\n")
+            for key in group["sources"]:
+                a, p = self.source_assessments[key], sources[key]["provenance"]
+                pub = p["publisher"]
+                lines.append(f"- {key} · {pub['domain']} · {CATEGORIES[pub['category']]} · "
+                             f"{a['grade']} · {KINDS[p['kind']]} · {RELATIONS[a['relation']]} · {SHOWS[a['shows']]}")
+                for link in a.get("links", []):
+                    lines.append(f"  - 与 {link['source']} 同组 · {LINKS[link['basis']]}")
+                for title, value in (("出处", p["attribution"]), ("参与方原文", p.get("participation")),
+                                     ("引文", a["quote"])):
+                    if value:
+                        literal = _re.sub(r"[\[\]<>*_]", " ", value)
+                        lines.append(f"  - {title} · {literal}")
+        return "\n".join(lines)
 
     def get_sources_section(self) -> str:
         """Lists every kept and dropped source with its verdict, mirroring result.json."""

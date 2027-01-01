@@ -20,7 +20,8 @@ def _comparison_context(entry):
     # Keep one numbered record per source. Its summary can contain the outcome
     # of an investigation missing from the raw page's first few sentences.
     focus = f" | Check claim detail: {entry['focus']}" if entry.get("focus") else ""
-    return (f"Candidate vs input: {entry['image_status']} | Title: {entry['title']} | "
+    origin = f" | Origin group: {entry['group']} ({entry['relation']}); copies do not corroborate each other." if entry.get("group") else ""
+    return (f"Candidate vs input: {entry['image_status']} | Title: {entry['title']}{origin} | "
             f"Source summary: {entry['summary']} | Raw excerpt: {entry['text']}{focus}")
 
 
@@ -35,6 +36,39 @@ def _fact_focus(facts):
             for link in matching:
                 passages.setdefault(link["source"], (fact["text"], link["quote"]))
     return priority, passages
+
+
+def _diversify(entries, pool, pinned, priority, fresh):
+    """Keep disputes, image links and both sides of a fact. Fill remaining places
+    with distinct origin groups before using further copies of the same release."""
+    if len(entries) >= len(pool) or not any(e.get("group") for e in pool):
+        return entries
+    selected = list(pinned)
+    remaining = [e for e in entries if e not in pinned] + [e for e in pool if e not in entries]
+    for e in remaining:
+        if len(selected) == len(entries):
+            break
+        if e["entry_id"] in priority or e["image_status"] in ("aligned", "pixel_equal"):
+            selected.append(e)
+    if pinned and fresh and not any(e in fresh for e in selected):
+        if len(selected) == len(entries):
+            selected.pop()
+        selected.append(fresh[0])
+    used = {e["group"] for e in selected if e.get("group")}
+    for e in remaining:
+        if len(selected) == len(entries):
+            break
+        if e not in selected and e["group"] not in used:
+            selected.append(e)
+            if e["group"]:
+                used.add(e["group"])
+    for e in remaining:
+        if len(selected) == len(entries):
+            break
+        if e not in selected:
+            selected.append(e)
+    # Preserve order for the conflict prompt's numeric citations.
+    return pinned + [e for e in remaining if e in selected]
 
 
 class ConflictChecker:
@@ -77,7 +111,11 @@ class ConflictChecker:
                     summary = remove_non_symbols(strip_media_refs(summary))
                     if len(summary) > 1800:
                         summary = summary[:900] + " […] " + summary[-895:]
+                    assessment = doc.source_assessments.get(getattr(source, "quality_entry_id", None), {})
+                    if assessment.get("grade") == "D":
+                        continue
                     entries.append({
+                        "group": assessment.get("group"), "relation": assessment.get("relation"),
                         "url": source.url,
                         "entry_id": getattr(source, "quality_entry_id", None),
                         "action": evidence.action.name,
@@ -124,6 +162,7 @@ class ConflictChecker:
             if pinned and fresh and not any(e in fresh for e in candidates[:limit - len(pinned)]):
                 candidates.insert(0, candidates.pop(candidates.index(fresh[0])))
             entries = (pinned + candidates)[:limit]
+        entries = _diversify(entries, pool, pinned, priority, fresh)
         if previous and (not fresh or len(pinned) != len(previous)):
             self.last_error = doc.conflict_check_error
             emit("conflict", "skip", iteration=iteration, sources=len(entries),
