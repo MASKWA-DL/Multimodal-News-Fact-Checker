@@ -8,3 +8,4 @@ huggingface_user_access_token:
 openai_api_key:
 deepseek_api_key:
 serper_api_key:
+serper_api_key_backup:  # Optional. Used only when the primary has insufficient credits.

@@ -19,6 +19,7 @@ from datetime import datetime
 import requests
 from filelock import FileLock
 from PIL import Image
+from factcheck import serper_access
 from factcheck.temporary_host import JOURNAL, TAG, HostingError, cleanup_pending, release_target
 
 # Prior experiment drivers import this name from this module. The offline
@@ -114,13 +115,8 @@ def balances(key):
     ds.raise_for_status()
     if not ds.json().get("is_available"):
         raise RuntimeError("DeepSeek unavailable")
-    s = requests.get("https://google.serper.dev/account", headers={"X-API-KEY": api_keys["serper_api_key"]},
-                     timeout=20, allow_redirects=False)
-    s.raise_for_status()
-    credits = int(s.json()["balance"])
-    if credits <= 0:
-        raise RuntimeError("No Serper credits")
-    return {"time": datetime.now().isoformat(), "serper": credits,
+    credits, role = serper_access.balance(api_keys)
+    return {"time": datetime.now().isoformat(), "serper": credits, "serper_source": role,
             "deepseek": {r["currency"]: r["total_balance"] for r in ds.json().get("balance_infos", [])}}
 
 

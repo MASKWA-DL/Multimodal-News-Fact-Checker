@@ -12,6 +12,7 @@ import requests
 from PIL import Image as PillowImage
 
 from config.globals import api_keys
+from factcheck import serper_access
 from factcheck.common import logger, Image
 from factcheck.common.misc import Query, WebSource, TextQuery
 from factcheck.utils.parsing import strip_media_refs
@@ -20,7 +21,6 @@ from .source_filter import ExcludedSource, check_content, check_url, checked_get
 from .common import SearchResult
 from .google_vision_api import get_base_domain
 
-_SERPER_URL = 'https://google.serper.dev'
 NO_RESULT_MSG = 'No good Google Search result was found'
 
 
@@ -79,27 +79,20 @@ class SerperAPI(RemoteSearchAPI):
             **kwargs: Any,
     ) -> dict[Any, Any]:
         """Run query through Google Serper."""
-        headers = {
-            'X-API-KEY': self.serper_api_key or '',
-            'Content-Type': 'application/json',
-        }
         params = {
             'q': search_term,
             **{key: value for key, value in kwargs.items() if value is not None},
         }
         for attempt in range(1, max_retries + 1):
             try:
-                response = requests.post(
-                    f'{_SERPER_URL}/{search_type}', headers=headers, params=params, timeout=(5, 15),
-                )
+                response = serper_access.post(api_keys, self.serper_api_key, search_type,
+                                              params=params, timeout=(5, 15))
             except requests.exceptions.Timeout:
                 if attempt == max_retries:
                     raise
                 logger.warning(f"Serper request timed out. Retrying ({attempt}/{max_retries}).")
                 time.sleep(attempt)
                 continue
-            if response.status_code == 400 and response.json().get("message") == "Not enough credits":
-                raise RuntimeError("No Serper API credits left anymore! Please recharge the Serper account.")
             if response.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
                 time.sleep(attempt)
                 continue

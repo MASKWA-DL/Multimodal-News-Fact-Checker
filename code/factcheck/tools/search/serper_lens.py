@@ -8,6 +8,7 @@ import requests
 import yaml
 
 from config.globals import api_keys
+from factcheck import serper_access
 from factcheck.common import logger
 from factcheck.common.events import emit
 from factcheck.common.misc import ImageQuery, WebSource
@@ -19,7 +20,6 @@ from .lens_candidate import compare_candidate
 from .source_filter import ExcludedSource, check_content, check_url
 
 IMAGE_HOST_CONFIG_PATH = Path("config/image_host.yaml")
-SERPER_LENS_ENDPOINT = "https://google.serper.dev/lens"
 
 
 class SerperLensAPI(RemoteSearchAPI):
@@ -168,12 +168,10 @@ class SerperLensAPI(RemoteSearchAPI):
     # ------------------------------------------------------------------- search
 
     def _request(self, public_url: str, query: ImageQuery) -> dict | None:
-        header = {"X-API-KEY": self.api_key, "Content-Type": "application/json"}
         try:
-            response = requests.post(SERPER_LENS_ENDPOINT,
-                                     headers=header,
-                                     json={"url": public_url, "num": query.limit},
-                                     timeout=self.timeout)
+            response = serper_access.post(api_keys, self.api_key, "lens",
+                                          json={"url": public_url, "num": query.limit},
+                                          timeout=self.timeout)
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
